@@ -83,6 +83,8 @@ Default profile `world`.
 | `fastuse` | FastUse | Item uses faster than a vanilla client can send them | 1.21.2+ |
 | `ghosthand` | GhostHand | Block interactions through a wall of opaque blocks | experimental |
 | `freecam` | Freecam | Block interactions that do not match the look direction | |
+| `freecam-pattern` | FreecamPattern | Frozen head rotation and body while movement keys are held; places baits | experimental, ghost-input 1.21.2+ |
+| `freecam-bait` | FreecamBait | Digs towards fake blocks buried in rock that are only visible through walls | experimental |
 | `xray` | Xray | Mining ores that were completely hidden; can also hide them | experimental |
 
 ## Inventory

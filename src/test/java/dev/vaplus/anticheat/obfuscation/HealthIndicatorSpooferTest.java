@@ -23,6 +23,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class HealthIndicatorSpooferTest {
 
@@ -182,5 +183,13 @@ class HealthIndicatorSpooferTest {
     @Test
     void missingSectionUsesDefaults() {
         assertEquals(HealthIndicatorSettings.defaults(), HealthIndicatorSettings.parse(null, new ArrayList<>()));
+    }
+
+    @Test
+    void configuredHealthObjectivesAreNormalizedAndImmutable() {
+        var settings = HealthIndicatorSettings.parse(Configs.fromString(
+                "scoreboard-objectives: [' hp ', hp, '', health]\n"), new ArrayList<>());
+        assertEquals(List.of("hp", "health"), settings.scoreboardObjectives());
+        assertThrows(UnsupportedOperationException.class, () -> settings.scoreboardObjectives().add("other"));
     }
 }

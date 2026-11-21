@@ -67,7 +67,7 @@ storage:
 
 # Anti health indicator: rewrites outgoing packets so cheat clients cannot read information vanilla
 # does not display (health bars / target HUDs, armor durability, exact absorption, ...). The real
-# values never leave the server; vanilla players see no difference. Exempt: the player's own entity,
+# health values are hidden; health scoreboards intentionally show fake values. Exempt: the player's own entity,
 # the vehicle the player rides (its health bar stays correct), wolves, withers and the ender dragon.
 # Players with ac.healthindicator.bypass receive the real data. /ac reload applies changes.
 anti-health-indicator:
@@ -99,6 +99,10 @@ anti-health-indicator:
   gamemode: true
   # Hide values of scoreboard objectives rendered as hearts (tab list health).
   hearts-scoreboard: true
+  # Additional health objective names to protect, e.g. [health, hp]. Required for integer-rendered
+  # health scores: the network packet does not reveal whether their criterion is "health".
+  # Only list health objectives, not kills/money/etc. Uses the hearts-scoreboard switch above.
+  scoreboard-objectives: []
   # Hide the player's own food saturation (shown by client mods only).
   food-saturation: false
 
@@ -308,6 +312,65 @@ checks:
       # Judge block placements and dig starts. Freecam that only looks around cannot be seen here.
       check-place: true
       check-dig: true
+  # Experimental. Frozen head rotation and body while the client is clearly in use (freecam moves
+  # the camera, not the head). Only "ghost-input" (movement keys held without moving, 1.21.2+
+  # clients) flags; activity, idle and snap only place a freecam-bait.
+  freecam-pattern:
+    enabled: true
+    buffer:
+      limit: 2.0
+      decay: 0.05
+      max: 6.0
+    vl-decay-per-minute: 4.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: world
+    options:
+      # Ticks of unchanged rotation and position before activity counts as suspicious.
+      min-frozen-ticks: 60
+      # Chat/command/hotbar/swing/use events in one frozen phase that place a bait.
+      min-activity: 2
+      # Place a bait after this many frozen ticks even without activity (pure look-around freecam).
+      idle-bait: true
+      idle-bait-ticks: 200
+      # Movement keys held this many ticks while the body stands still on the ground.
+      check-ghost-input: true
+      ghost-input-ticks: 40
+      # First rotation after a freeze that turns at least this much in one packet places a bait.
+      snap-yaw: 90.0
+      snap-pitch: 60.0
+      # Use freecam-bait as confirmation.
+      bait: true
+  # Experimental honeypot. Sends one suspicious player a fake block buried inside rock (the server
+  # keeps the real block). Digging towards it or clicking it can only happen when it was seen
+  # through walls (freecam, ESP, x-ray). Each find places a follow-up bait; two finds alert.
+  freecam-bait:
+    enabled: true
+    buffer:
+      limit: 1.0
+      decay: 0.25
+      max: 4.0
+    vl-decay-per-minute: 4.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: world
+    options:
+      # Block the client is shown.
+      bait-block: chest
+      # Distance range (blocks from the eye) for the bait position.
+      min-distance: 6.0
+      max-distance: 16.0
+      # Every block within this many blocks of the bait must be known and opaque.
+      shell: 2
+      # Getting this close to the bait center counts as found (requires digging through the shell).
+      approach-distance: 2.0
+      # How long a bait stays and the pause before the next one (client ticks, 20 = 1 second).
+      lifetime-ticks: 600
+      cooldown-ticks: 1200
+      # Random positions tried per bait.
+      attempts: 48
+      # Place a second bait right after a find.
+      follow-up: true
   esp:
     enabled: true
     buffer:
@@ -406,6 +469,12 @@ checks:
       min-stddev-millis: 2.0
       # Attacks needed before the statistics are trusted (<= 20).
       min-samples: 12
+      # Optional lower-CPS consistency heuristic, not a cheat proof. Enable with log-only first.
+      # Tick-quantized (50ms multiple) patterns, packet batches and combat pauses are excluded.
+      check-regular: false
+      regular-min-cps: 8.0
+      regular-max-cv: 0.04
+      regular-min-samples: 40
   # Triggerbot: judges only the first click after a pause. If that click lands within
   # max-reaction-ticks of the crosshair provably reaching the target, it was faster than a human
   # can react. Swings that miss close to the target are human evidence and pay the buffer back.
@@ -1114,6 +1183,16 @@ checks:
       snap-hold-ticks: 10
       snap-return-ratio: 0.15
       snap-return-degrees: 4.0
+      # Optional heuristics, disabled until live log-only calibration. Human flicks and deliberate
+      # mouse sweeps can look similar. These share Aim's buffer; they are NOT separate checks.
+      check-constant: false
+      # Consecutive client ticks with the same signed yaw AND pitch deltas; needs 3 attack ticks.
+      constant-min-ticks: 30
+      check-snap-stop: false
+      # Of this many independent jump -> attack -> stop episodes, at least snap-stop-min must stop
+      # within 0.1 degrees on BOTH axes immediately on the next tick. No pitch-lock-only flags.
+      snap-stop-window: 8
+      snap-stop-min: 6
   # Interact: entity interactions vanilla cannot send (Grim SelfInteract, InvalidInteractCursor,
   # MultiInteractB).
   interact:

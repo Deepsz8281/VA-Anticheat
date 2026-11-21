@@ -9,10 +9,11 @@ import dev.vaplus.anticheat.simulation.SimulationModule;
 import dev.vaplus.anticheat.world.mirror.WorldMirror;
 
 import java.util.Objects;
+import java.util.function.ToIntFunction;
 
 /**
  * Visibility checks: {@link XrayCheck} (anti-xray), {@link EspCheck} (anti-esp) and
- * {@link FreecamCheck} (anti-freecam).
+ * {@link FreecamCheck}, {@link FreecamPatternCheck} and {@link FreecamBaitCheck} (anti-freecam).
  *
  * <p>Install after {@code SimulationModule}: the x-ray and ESP checks read the per-player
  * {@link WorldMirror} that the simulation module registers, and it must already be fed before these
@@ -23,10 +24,30 @@ import java.util.Objects;
 public final class VisibilityChecksModule implements AnticheatModule {
 
     private final SimulationModule simulation;
+    private final ToIntFunction<String> baitStates;
+    private final FreecamBaitCheck.BlockSender baitSender;
     private ComponentKey<NearbyPlayers> nearbyKey;
 
     public VisibilityChecksModule(SimulationModule simulation) {
+        this(simulation, VisibilityChecksModule::serverStateId, FreecamBaitCheck.PACKET_SENDER);
+    }
+
+    /** Tests: bait block ids and the bait packets are supplied instead of going through PacketEvents. */
+    public VisibilityChecksModule(SimulationModule simulation, ToIntFunction<String> baitStates,
+                                  FreecamBaitCheck.BlockSender baitSender) {
         this.simulation = Objects.requireNonNull(simulation, "simulation");
+        this.baitStates = Objects.requireNonNull(baitStates, "baitStates");
+        this.baitSender = Objects.requireNonNull(baitSender, "baitSender");
+    }
+
+    /** Default state id of a block in the server's protocol (the format the block-change packet carries). */
+    private static int serverStateId(String block) {
+        com.github.retrooper.packetevents.PacketEventsAPI<?> api = com.github.retrooper.packetevents.PacketEvents.getAPI();
+        if (api == null) {
+            return -1;
+        }
+        return dev.vaplus.anticheat.obfuscation.OreStates.stateId(
+                api.getServerManager().getVersion().toClientVersion(), block);
     }
 
     @Override
@@ -45,6 +66,9 @@ public final class VisibilityChecksModule implements AnticheatModule {
 
         context.registerCheck(XrayCheck.DESCRIPTOR, player -> new XrayCheck(player, worldKey));
         context.registerCheck(FreecamCheck.DESCRIPTOR, player -> new FreecamCheck(player));
+        context.registerCheck(FreecamPatternCheck.DESCRIPTOR, FreecamPatternCheck::new);
+        context.registerCheck(FreecamBaitCheck.DESCRIPTOR,
+                player -> new FreecamBaitCheck(player, worldKey, baitStates, baitSender));
         context.registerCheck(EspCheck.DESCRIPTOR, player -> new EspCheck(player, worldKey, nearbyKey));
         context.registerCheck(FastPlaceCheck.DESCRIPTOR, FastPlaceCheck::new);
         context.registerCheck(ScaffoldCheck.DESCRIPTOR, player -> new ScaffoldCheck(player, worldKey));
@@ -66,7 +90,8 @@ public final class VisibilityChecksModule implements AnticheatModule {
 
     /** Descriptors in registration order (tests, diagnostics). */
     public static CheckDescriptor[] descriptors() {
-        return new CheckDescriptor[]{XrayCheck.DESCRIPTOR, FreecamCheck.DESCRIPTOR, EspCheck.DESCRIPTOR, FastPlaceCheck.DESCRIPTOR,
+        return new CheckDescriptor[]{XrayCheck.DESCRIPTOR, FreecamCheck.DESCRIPTOR,
+                FreecamPatternCheck.DESCRIPTOR, FreecamBaitCheck.DESCRIPTOR, EspCheck.DESCRIPTOR, FastPlaceCheck.DESCRIPTOR,
                 ScaffoldCheck.DESCRIPTOR, GhostHandCheck.DESCRIPTOR,
                 FastBreakCheck.DESCRIPTOR, FastUseCheck.DESCRIPTOR, NukerCheck.DESCRIPTOR,
                 BlockReachCheck.DESCRIPTOR, BreakingCheck.DESCRIPTOR};

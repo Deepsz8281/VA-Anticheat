@@ -50,6 +50,10 @@ import dev.vaplus.anticheat.player.state.MovementState;
  * {@code max-multiple} grid steps, players whose grid is unknown (cinematic camera, controllers,
  * touch/Bedrock input) and grids finer than {@code min-grid} (very low sensitivity).
  * Experimental: zoom mods that change the sensitivity mid-fight produce off-grid deltas too.
+ *
+ * <p>Optional {@code constant} and {@code snap-stop} heuristics add sustained signed rotation
+ * repetition and repeated attack-correlated instant stops. They are disabled by default: deliberate
+ * mouse sweeps and human flicks can produce these patterns. Enable only after log-only calibration.
  */
 public final class AimCheck extends Check implements RotationCheck, CombatCheck, ClientTickCheck {
 
@@ -93,6 +97,7 @@ public final class AimCheck extends Check implements RotationCheck, CombatCheck,
     private final ComponentKey<NearbyPlayers> trackedKey;
     private final SensitivityEstimator estimator =
             new SensitivityEstimator(DEFAULT_MIN_GRID, DEFAULT_GRID_SUPPORT);
+    private final CombatRotationPatterns patterns = new CombatRotationPatterns();
 
     private boolean checkGcd = true;
     private boolean checkSnap = true;
@@ -185,6 +190,14 @@ public final class AimCheck extends Check implements RotationCheck, CombatCheck,
         // The outcome rings are indexed modulo their window size.
         clearOutcomes();
         clearLockOutcomes();
+        int stopWindow = Math.min(32, CombatOptions.atLeast(options, "snap-stop-window",
+                CombatRotationPatterns.DEFAULT_STOP_WINDOW, 4));
+        patterns.configure(options.getBoolean("check-constant", false),
+                options.getBoolean("check-snap-stop", false),
+                Math.min(200, CombatOptions.atLeast(options, "constant-min-ticks",
+                        CombatRotationPatterns.DEFAULT_CONSTANT_TICKS, 20)),
+                stopWindow, Math.min(stopWindow, CombatOptions.atLeast(options, "snap-stop-min",
+                        CombatRotationPatterns.DEFAULT_STOP_MIN, 3)));
     }
 
     @Override
@@ -196,6 +209,7 @@ public final class AimCheck extends Check implements RotationCheck, CombatCheck,
         lockTarget = -1;
         pathSize = 0;
         lastAttackTick = Long.MIN_VALUE / 2;
+        patterns.reset();
     }
 
     /** Estimated mouse grid in degrees ({@code NaN} while unknown). */
@@ -212,6 +226,9 @@ public final class AimCheck extends Check implements RotationCheck, CombatCheck,
         }
         long tick = player.clientTicks();
         lastAttackTick = tick;
+        if (!isExempt() && !player.vehicle().inVehicle()) {
+            patterns.onAttack(tick);
+        }
         // Rotations sent shortly before the first hit already belong to the fight.
         long oldest = tick - combatWindow;
         while (pendingSize > 0) {
@@ -382,11 +399,27 @@ public final class AimCheck extends Check implements RotationCheck, CombatCheck,
     public void onRotation(LookChange change) {
         if (change.teleport() || isExempt() || player.vehicle().inVehicle()) {
             historySize = 0;
+            patterns.reset();
             return;
         }
         long tick = player.clientTicks();
         double yawDelta = wrap((double) change.toYaw() - (double) change.fromYaw());
         double pitchDelta = (double) change.toPitch() - (double) change.fromPitch();
+
+        CombatRotationPatterns.Signal pattern = patterns.onRotation(change, tick,
+                tick - lastAttackTick <= combatWindow);
+        if (pattern != CombatRotationPatterns.Signal.NONE) {
+            String details = pattern == CombatRotationPatterns.Signal.CONSTANT
+                    ? "constant sustained signed combat rotations"
+                    : "snap-stop repeated attack-correlated instant stops";
+            if (debugging()) {
+                debug(details + " buffer=" + CombatOptions.number(buffer()));
+            }
+            if (raiseBuffer(1.0)) {
+                violation(details);
+                resetBuffer();
+            }
+        }
 
         if (checkSnap) {
             recordRotation(change, yawDelta, tick);

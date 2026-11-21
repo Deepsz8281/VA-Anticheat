@@ -82,6 +82,11 @@ public final class HealthIndicatorState {
         return name != null && heartObjectives.contains(name);
     }
 
+    /** A new login resets scoreboards; a respawn does not. */
+    public void clearObjectives() {
+        heartObjectives.clear();
+    }
+
     /** Tracked entity count (tests, diagnostics). */
     public int trackedEntities() {
         return types.size();

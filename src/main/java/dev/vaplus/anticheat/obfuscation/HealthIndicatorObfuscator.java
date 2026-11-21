@@ -27,6 +27,7 @@ import dev.vaplus.anticheat.pipeline.OutboundTracker;
 import dev.vaplus.anticheat.player.PlayerData;
 
 import java.util.List;
+import java.util.ArrayList;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
@@ -78,6 +79,9 @@ public final class HealthIndicatorObfuscator implements OutboundTracker {
 
     @Override
     public void onSend(PlayerData player, PacketSendEvent event) {
+        if (event.isCancelled()) {
+            return;
+        }
         PacketTypeCommon type = event.getPacketType();
         HealthIndicatorState state = player.component(stateKey);
         HealthIndicatorSettings current = settings;
@@ -99,6 +103,9 @@ public final class HealthIndicatorObfuscator implements OutboundTracker {
             }
         } else if (type == PacketType.Play.Server.JOIN_GAME || type == PacketType.Play.Server.RESPAWN) {
             state.clearEntities();
+            if (type == PacketType.Play.Server.JOIN_GAME) {
+                state.clearObjectives();
+            }
         } else if (type == PacketType.Play.Server.SET_PASSENGERS) {
             WrapperPlayServerSetPassengers packet = wrapper(event, WrapperPlayServerSetPassengers.class,
                     WrapperPlayServerSetPassengers::new);
@@ -113,6 +120,12 @@ public final class HealthIndicatorObfuscator implements OutboundTracker {
             } else {
                 state.heartObjective(packet.getName(),
                         packet.getRenderType() == WrapperPlayServerScoreboardObjective.RenderType.HEARTS);
+                if (active && current.heartsScoreboard() && protectedObjective(state, current, packet.getName())
+                        && packet.getScoreFormat() != null) {
+                    // A fixed-format component can itself contain the real health number.
+                    packet.setScoreFormat(null);
+                    reEncode(event, packet);
+                }
             }
         } else if (!active) {
             return;
@@ -126,7 +139,7 @@ public final class HealthIndicatorObfuscator implements OutboundTracker {
             }
         } else if (type == PacketType.Play.Server.UPDATE_SCORE) {
             if (current.heartsScoreboard()) {
-                onScore(player, state, event);
+                onScore(player, state, event, current);
             }
         } else if (type == PacketType.Play.Server.UPDATE_HEALTH) {
             if (current.foodSaturation()) {
@@ -166,7 +179,13 @@ public final class HealthIndicatorObfuscator implements OutboundTracker {
                 || (current.playersOnly() && entityType != EntityTypes.PLAYER)) {
             return;
         }
-        if (HealthIndicatorSpoofer.spoofMetadata(entries, entityType, indexes, current)) {
+        // Do not alter entries retained by preceding state trackers or another viewer's packet.
+        List<EntityData<?>> patched = new ArrayList<>(entries.size());
+        for (EntityData<?> entry : entries) {
+            patched.add(copy(entry));
+        }
+        if (HealthIndicatorSpoofer.spoofMetadata(patched, entityType, indexes, current)) {
+            packet.setEntityMetadata(patched);
             reEncode(event, packet);
         }
     }
@@ -248,17 +267,31 @@ public final class HealthIndicatorObfuscator implements OutboundTracker {
         }
     }
 
-    private void onScore(PlayerData player, HealthIndicatorState state, PacketSendEvent event) {
+    private void onScore(PlayerData player, HealthIndicatorState state, PacketSendEvent event,
+                         HealthIndicatorSettings current) {
         WrapperPlayServerUpdateScore packet = wrapper(event, WrapperPlayServerUpdateScore.class,
                 WrapperPlayServerUpdateScore::new);
-        if (!state.isHeartObjective(packet.getObjectiveName()) || player.name().equals(packet.getEntityName())) {
+        if (!protectedObjective(state, current, packet.getObjectiveName())
+                || player.name().equals(packet.getEntityName())
+                || packet.getAction() == WrapperPlayServerUpdateScore.Action.REMOVE_ITEM) {
             return;
         }
         Optional<Integer> value = packet.getValue();
-        if (value != null && value.isPresent() && value.get() != -1) {
+        if (value != null && value.isPresent()
+                && (value.get() != -1 || packet.getEntityDisplayName() != null || packet.getScoreFormat() != null)) {
             packet.setValue(Optional.of(-1));
+            packet.setEntityDisplayName(null);
+            packet.setScoreFormat(null);
             reEncode(event, packet);
         }
+    }
+
+    private static boolean protectedObjective(HealthIndicatorState state, HealthIndicatorSettings current, String name) {
+        return state.isHeartObjective(name) || current.scoreboardObjectives().contains(name);
+    }
+
+    private static <T> EntityData<T> copy(EntityData<T> data) {
+        return new EntityData<>(data.getIndex(), data.getType(), data.getValue());
     }
 
     /** Reuses the wrapper an earlier tracker already parsed for this event, if it has the right type. */

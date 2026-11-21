@@ -27,7 +27,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class VisibilityCheckConfigTest {
 
     private static final List<CheckDescriptor> VISIBILITY = List.of(
-            XrayCheck.DESCRIPTOR, FreecamCheck.DESCRIPTOR, EspCheck.DESCRIPTOR);
+            XrayCheck.DESCRIPTOR, FreecamCheck.DESCRIPTOR, EspCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.world.FreecamPatternCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.world.FreecamBaitCheck.DESCRIPTOR);
 
     @Test
     @DisplayName("xray, freecam and esp resolve without warnings to exactly their descriptor defaults")

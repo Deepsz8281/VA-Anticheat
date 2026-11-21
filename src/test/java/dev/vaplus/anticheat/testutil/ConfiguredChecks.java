@@ -42,7 +42,9 @@ public final class ConfiguredChecks {
             dev.vaplus.anticheat.check.impl.packet.ChatCheck.DESCRIPTOR,
             dev.vaplus.anticheat.check.impl.packet.ClientBrandCheck.DESCRIPTOR,
             dev.vaplus.anticheat.check.impl.packet.PacketOrderCheck.DESCRIPTOR,
-            dev.vaplus.anticheat.check.impl.combat.BaritoneCheck.DESCRIPTOR);
+            dev.vaplus.anticheat.check.impl.combat.BaritoneCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.world.FreecamPatternCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.world.FreecamBaitCheck.DESCRIPTOR);
 
     private ConfiguredChecks() {
     }

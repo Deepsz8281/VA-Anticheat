@@ -24,6 +24,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * @param gamemode         show other players as survival in the tab list (spectators stay visible)
  * @param heartsScoreboard hide the values of scoreboard objectives rendered as hearts
  * @param foodSaturation   hide the viewer's own food saturation
+ * @param scoreboardObjectives additional health objective names, including integer-rendered ones
  */
 public record HealthIndicatorSettings(
         boolean enabled,
@@ -40,16 +41,27 @@ public record HealthIndicatorSettings(
         boolean enchantments,
         boolean gamemode,
         boolean heartsScoreboard,
-        boolean foodSaturation) {
+        boolean foodSaturation,
+        List<String> scoreboardObjectives) {
 
     public static final float DEFAULT_SPOOF_HEALTH = 20.0f;
     /** Largest accepted spoof value; far above every vanilla max health and still a sane float. */
     public static final float MAX_SPOOF_HEALTH = 1024.0f;
 
     public HealthIndicatorSettings {
+        scoreboardObjectives = List.copyOf(scoreboardObjectives);
         if (!(spoofHealth >= 1.0f) || spoofHealth > MAX_SPOOF_HEALTH) {
             throw new IllegalArgumentException("spoof health must be between 1 and " + MAX_SPOOF_HEALTH);
         }
+    }
+
+    /** Existing callers that only protect heart-rendered objectives. */
+    public HealthIndicatorSettings(boolean enabled, boolean playersOnly, boolean health, float spoofHealth,
+                                   boolean randomize, boolean absorption, boolean score, boolean airTicks,
+                                   boolean items, boolean stackAmount, boolean durability, boolean enchantments,
+                                   boolean gamemode, boolean heartsScoreboard, boolean foodSaturation) {
+        this(enabled, playersOnly, health, spoofHealth, randomize, absorption, score, airTicks, items,
+                stackAmount, durability, enchantments, gamemode, heartsScoreboard, foodSaturation, List.of());
     }
 
     public static HealthIndicatorSettings defaults() {
@@ -109,6 +121,8 @@ public record HealthIndicatorSettings(
                 section.getBoolean("items.enchantments", d.enchantments),
                 section.getBoolean("gamemode", d.gamemode),
                 section.getBoolean("hearts-scoreboard", d.heartsScoreboard),
-                section.getBoolean("food-saturation", d.foodSaturation));
+                section.getBoolean("food-saturation", d.foodSaturation),
+                section.getStringList("scoreboard-objectives").stream().map(String::strip)
+                        .filter(name -> !name.isEmpty()).distinct().toList());
     }
 }
