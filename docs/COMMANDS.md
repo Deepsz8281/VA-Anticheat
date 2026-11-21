@@ -31,3 +31,16 @@ sub-commands, player names and check ids.
 | `ac.admin` | op | Reload, profile, metrics and debug; includes `ac.alerts` |
 | `ac.bypass` | false | The player is exempt from all checks |
 | `ac.healthindicator.bypass` | false | The player receives real health, equipment and game modes of others |
+
+## Developer build only
+
+Only in the jar built with `mvn -Pdev package` (`VAPlus-<version>-dev.jar`):
+
+| Command | Permission | Description |
+|---|---|---|
+| `/spawnbot [name]` | `ac.dev.spawnbot` (op) | Spawns an AFK test player at your position with your skin (console: world spawn). It takes damage and knockback, never dies and heals after 3 s |
+| `/spawnbot remove <name\|all>` | `ac.dev.spawnbot` | Removes one or all bots |
+| `/spawnbot list` | `ac.dev.spawnbot` | Lists the bots |
+
+Alias: `/vabot`. Bots are real server-side players (Paper/Purpur 1.20.5+, not Folia) and are never
+checked by the anticheat.

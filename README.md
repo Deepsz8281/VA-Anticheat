@@ -65,6 +65,14 @@ mvn -B package
 
 The jar is written to `target/`.
 
+### Developer build
+
+`mvn -B -Pdev package` builds `target/VAPlus-<version>-dev.jar`. It adds `/spawnbot` (permission
+`ac.dev.spawnbot`, op): real server-side test players that stand AFK, take vanilla damage and
+knockback but never die, and heal after 3 seconds without damage. The anticheat ignores them.
+`/spawnbot [name]`, `/spawnbot remove <name|all>`, `/spawnbot list`. Paper/Purpur only (not Folia).
+Never run the developer jar on a production server.
+
 ## Commands
 
 | Command | Description |

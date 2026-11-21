@@ -406,7 +406,14 @@ checks:
     setback-vl: -1.0
     profile: combat
     options:
-      # Vanilla survival reach is 3.0 blocks; this leaves latency and rounding slack.
+      # Lag compensation (1.21.2+ clients): every target box inside the ping + interpolation window
+      # is measured from the swept eye; the limit is the entity_interaction_range attribute
+      # (vanilla 3.0, at least 6 in creative) plus compensated-tolerance.
+      compensate: true
+      compensated-tolerance: 0.03
+      interpolation-ticks: 4
+      # Fallback for the first hit on a target and for older clients: the current position against
+      # a fixed limit. Vanilla survival reach is 3.0 blocks; this leaves latency and rounding slack.
       max-reach: 3.1
       # Grows the target hitbox (0.6 x 1.8) to absorb float rounding and the eye-height estimate.
       hitbox-tolerance: 0.1
@@ -452,6 +459,19 @@ checks:
       # Attack without the arm swing in the same client tick (1.21.2+ clients only): NoSwing,
       # packet-only attacks, crystal auras with swing disabled.
       check-no-swing: true
+      # Rotating auras (Meteor KillAura): the sent rotation points exactly at the target (yaw at its
+      # centre axis, pitch at feet / body / eyes) on lock-min-attacks of the last lock-window attacks.
+      check-rotation-lock: true
+      lock-yaw-degrees: 0.3
+      lock-pitch-degrees: 0.5
+      lock-window: 8
+      lock-min-attacks: 5
+      lock-min-distance: 1.0
+      # Attacks on the first tick the weapon cooldown is full, timing-window times in a row (twice),
+      # 1.21.2+ clients, weapons with a cooldown of 10+ ticks (swords, axes, ...).
+      check-cooldown-timing: true
+      timing-window: 10
+      timing-min-exact: 8
   autoclicker:
     enabled: true
     buffer:
@@ -749,6 +769,12 @@ checks:
       min-speed: 0.12
       # Residual (blocks) the unslowed candidate may have on top of the engine uncertainty.
       threshold: 0.02
+      # Speed bound for air ticks, jumps and bunny hops while using an item (the rule above only
+      # judges plain ground ticks). Excess per tick above the tolerance is summed with 5% decay;
+      # bound-threshold blocks of summed excess are one violation.
+      check-bound: true
+      bound-tolerance: 0.008
+      bound-threshold: 0.1
   # Hitbox: the attack's pick ray must intersect the target box (latency window, swept attacker eye,
   # sampled look arc). Flags hits that need more than min-miss blocks of box growth. Experimental.
   hitbox:
@@ -1337,6 +1363,14 @@ checks:
       climb-ticks: 100
       # Ticks after an item use (rocket, wind charge, trident) or server velocity that are not judged.
       boost-grace-ticks: 80
+      # ElytraFly / ElytraBoost: every gliding tick is compared with vanilla glide physics continued
+      # from the previous movement and the sent look direction. A real rocket only counts when the
+      # server spawned a firework next to the player (item-use packets alone excuse 5 ticks).
+      # max-offset: blocks per tick of tolerated difference; prediction-score: decayed count of
+      # offending ticks that is one violation (1..100).
+      check-prediction: true
+      max-offset: 0.03
+      prediction-score: 5.0
       # Glide starts vanilla refuses (Grim ElytraA-I): while still gliding, without a fresh jump press
       # (1.21.2+), twice within two ticks (1.21.2+), without a glider in the armor slots (only while the
       # server set them), while flying, on the ground, with levitation, as a passenger or in water.

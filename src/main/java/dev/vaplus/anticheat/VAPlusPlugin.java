@@ -74,6 +74,7 @@ public final class VAPlusPlugin extends JavaPlugin {
     private ScheduledTask watchdogTask;
     private long heartbeatInterval;
     private volatile PerformanceGovernor governor = new PerformanceGovernor();
+    private dev.vaplus.anticheat.dev.BotManager bots;
     private final java.util.Set<Integer> slowChecks = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** Modules in registration order. Each phase appends exactly one module here. */
@@ -199,11 +200,31 @@ public final class VAPlusPlugin extends JavaPlugin {
         for (Player online : getServer().getOnlinePlayers()) {
             online.getScheduler().run(this, task -> connections.attach(online), null);
         }
+        enableDeveloperTools();
         getLogger().info("Enabled with " + checks.size() + " checks.");
+    }
+
+    /** Developer build only ({@code mvn -Pdev package}): {@code /spawnbot} test bots. */
+    private void enableDeveloperTools() {
+        if (!dev.vaplus.anticheat.dev.DevMode.enabled()) {
+            return;
+        }
+        if (ServerTickMarkerService.detectFolia()) {
+            getLogger().warning("Developer build: /spawnbot is not available on Folia.");
+            return;
+        }
+        bots = new dev.vaplus.anticheat.dev.BotManager(this);
+        getServer().getPluginManager().registerEvents(bots, this);
+        getServer().getCommandMap().register("vaplus", new dev.vaplus.anticheat.dev.SpawnBotCommand(bots));
+        getLogger().warning("DEVELOPER BUILD: /spawnbot is enabled. Do not run this jar on a production server.");
     }
 
     @Override
     public void onDisable() {
+        if (bots != null) {
+            bots.removeAll();
+            bots = null;
+        }
         if (PacketEvents.getAPI() != null) {
             if (pipeline != null) {
                 PacketEvents.getAPI().getEventManager().unregisterListener(pipeline);

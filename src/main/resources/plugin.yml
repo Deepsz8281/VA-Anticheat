@@ -27,3 +27,6 @@ permissions:
   ac.healthindicator.bypass:
     description: Receive the real health, equipment and game mode of other entities (no anti-health-indicator spoofing)
     default: false
+  ac.dev.spawnbot:
+    description: Spawn developer test bots with /spawnbot (developer builds only)
+    default: op

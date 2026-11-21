@@ -72,6 +72,10 @@ public final class ConnectionListener implements Listener {
 
     /** Must run on the player's region thread (join event or plugin enable). Idempotent. */
     public void attach(Player player) {
+        if (dev.vaplus.anticheat.dev.BotManager.isBot(player.getUniqueId())) {
+            // Developer test bot: no client, nothing to check.
+            return;
+        }
         User user = PacketEvents.getAPI().getPlayerManager().getUser(player);
         PlayerData data = players.getOrCreate(user);
         if (data != null) {

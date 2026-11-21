@@ -23,6 +23,7 @@ import dev.vaplus.anticheat.check.impl.world.FreecamCheck;
 import dev.vaplus.anticheat.check.impl.world.NearbyPlayers;
 import dev.vaplus.anticheat.module.ComponentKey;
 import dev.vaplus.anticheat.player.PlayerData;
+import dev.vaplus.anticheat.player.state.AttributeState;
 import dev.vaplus.anticheat.player.state.ExemptionCause;
 import dev.vaplus.anticheat.player.state.MovementState;
 import dev.vaplus.anticheat.player.state.PoseState;
@@ -36,7 +37,29 @@ import java.util.List;
  * to the target's hitbox centre. Vanilla needs the crosshair on the hitbox (roughly ±45° for a close
  * target, less for a far one); a killaura that attacks everything in range ignores the rotation. The
  * default limit (75°) is deliberately generous: 180° mouse flicks exist, so it needs three aligned
- * samples before it flags. Rotating auras are the job of {@link AimCheck}.
+ * samples before it flags.
+ *
+ * <p><b>Rotating auras</b> (Meteor's KillAura rotates by default, so the angle above is always small):
+ * <ul>
+ *   <li>{@code rotation-lock}: at the attack, the rotation the client sent points exactly at the
+ *       target: yaw within {@code lock-yaw-degrees} of the direction to the target's centre axis and
+ *       pitch within {@code lock-pitch-degrees} of its feet, body centre or eyes (the aim points auras
+ *       offer). The client aims at the target as it renders it, so the error is the minimum over the
+ *       target's recent tracked path (interpolated segments) seen from the current and the previous
+ *       eye. {@code lock-min-attacks} of the last {@code lock-window} attacks (from
+ *       {@code lock-min-distance} blocks) locked is a violation of its own (the window is its buffer). A crosshair lands
+ *       somewhere on the body; on one of three exact points several times in a row it does not.</li>
+ *   <li>{@code cooldown-timing} (1.21.2+): auras attack on the first tick the attack cooldown is full.
+ *       The interval since the last cooldown reset (attack, swing or slot change) is compared with
+ *       the cooldown of the held weapon ({@code 20 / attack_speed}); {@code timing-window} attacks in
+ *       a row whose intervals all fall on one value next to the cooldown (at most one tick later),
+ *       {@code timing-min-exact} of them on that exact value, are one window; {@code TIMING_WINDOWS}
+ *       windows in a row are a violation (the windows are its buffer). Only
+ *       weapons with a cooldown of at least {@code MIN_TIMED_COOLDOWN} ticks are judged (fists and
+ *       fast weapons attack on every click anyway).</li>
+ * </ul>
+ * {@link AimCheck} still judges how the rotations are produced (mouse grid, snap-backs); this check
+ * judges what they point at and when the attacks happen.
  *
  * <p>{@code multi-target}: attacks on two <em>different</em> entities within one client tick.
  * Vanilla resolves the crosshair target once per tick, so every click queued in that tick hits the
@@ -72,6 +95,22 @@ public final class KillauraCheck extends Check
     static final double ITEM_USE_WEIGHT = 1.5;
     static final double CONTAINER_WEIGHT = 1.5;
     static final double NO_SWING_WEIGHT = 1.0;
+    /** Consecutive perfect timing windows that are one violation. */
+    static final int TIMING_WINDOWS = 2;
+    public static final double DEFAULT_LOCK_YAW_DEGREES = 0.3;
+    public static final double DEFAULT_LOCK_PITCH_DEGREES = 0.5;
+    public static final int DEFAULT_LOCK_WINDOW = 8;
+    public static final int DEFAULT_LOCK_MIN_ATTACKS = 5;
+    public static final double DEFAULT_LOCK_MIN_DISTANCE = 1.0;
+    public static final int DEFAULT_TIMING_WINDOW = 10;
+    public static final int DEFAULT_TIMING_MIN_EXACT = 8;
+    /** Cooldowns shorter than this (ticks) are not timed: humans can hit them on every click. */
+    static final int MIN_TIMED_COOLDOWN = 10;
+    static final int LOCK_HISTORY = 20;
+    static final int LOCK_SEGMENT_STEPS = 4;
+    static final double LOCK_MAX_DISTANCE = 6.5;
+    /** Eye height as a fraction of the box height (1.62 / 1.8; mobs are close to it). */
+    static final double EYE_FRACTION = 0.9;
 
     public static final CheckDescriptor DESCRIPTOR = CheckDescriptor.builder("killaura", CheckCategory.COMBAT)
             .displayName("Killaura")
@@ -95,6 +134,35 @@ public final class KillauraCheck extends Check
     private boolean checkContainer = true;
     private boolean checkNoSwing = true;
     private int itemUseConfirmTicks = DEFAULT_ITEM_USE_CONFIRM_TICKS;
+    private boolean checkRotationLock = true;
+    private double lockYawDegrees = DEFAULT_LOCK_YAW_DEGREES;
+    private double lockPitchDegrees = DEFAULT_LOCK_PITCH_DEGREES;
+    private int lockWindow = DEFAULT_LOCK_WINDOW;
+    private int lockMinAttacks = DEFAULT_LOCK_MIN_ATTACKS;
+    private double lockMinDistance = DEFAULT_LOCK_MIN_DISTANCE;
+    private boolean checkCooldownTiming = true;
+    private int timingWindow = DEFAULT_TIMING_WINDOW;
+    private int timingMinExact = DEFAULT_TIMING_MIN_EXACT;
+
+    // rotation-lock: path of the current target and the outcome window
+    private int lockTarget = -1;
+    private final double[] pathX = new double[LOCK_HISTORY];
+    private final double[] pathY = new double[LOCK_HISTORY];
+    private final double[] pathZ = new double[LOCK_HISTORY];
+    private final double[] pathHeight = new double[LOCK_HISTORY];
+    private int pathHead;
+    private int pathSize;
+    private final boolean[] lockOutcomes = new boolean[32];
+    private int lockHead;
+    private int lockSize;
+    private int lockedCount;
+    private double bestLockError;
+
+    // cooldown-timing: last cooldown reset and the interval window
+    private long lastResetTick = Long.MIN_VALUE / 2;
+    private final int[] intervals = new int[32];
+    private int intervalCount;
+    private int timingWindows;
 
     private long lastAttackTick = -1L;
     private int lastAttackEntity;
@@ -131,6 +199,22 @@ public final class KillauraCheck extends Check
         checkNoSwing = options.getBoolean("check-no-swing", true);
         itemUseConfirmTicks = Math.min(40,
                 CombatOptions.atLeast(options, "item-use-confirm-ticks", DEFAULT_ITEM_USE_CONFIRM_TICKS, 1));
+        checkRotationLock = options.getBoolean("check-rotation-lock", true);
+        lockYawDegrees = Math.min(5.0, CombatOptions.positive(options, "lock-yaw-degrees", DEFAULT_LOCK_YAW_DEGREES));
+        lockPitchDegrees = Math.min(5.0,
+                CombatOptions.positive(options, "lock-pitch-degrees", DEFAULT_LOCK_PITCH_DEGREES));
+        lockWindow = Math.min(lockOutcomes.length,
+                CombatOptions.atLeast(options, "lock-window", DEFAULT_LOCK_WINDOW, 2));
+        lockMinAttacks = Math.min(lockWindow,
+                CombatOptions.atLeast(options, "lock-min-attacks", DEFAULT_LOCK_MIN_ATTACKS, 2));
+        lockMinDistance = CombatOptions.positive(options, "lock-min-distance", DEFAULT_LOCK_MIN_DISTANCE);
+        checkCooldownTiming = options.getBoolean("check-cooldown-timing", true);
+        timingWindow = Math.min(intervals.length,
+                CombatOptions.atLeast(options, "timing-window", DEFAULT_TIMING_WINDOW, 4));
+        timingMinExact = Math.min(timingWindow,
+                CombatOptions.atLeast(options, "timing-min-exact", DEFAULT_TIMING_MIN_EXACT, 2));
+        clearLock();
+        intervalCount = 0;
     }
 
     @Override
@@ -139,6 +223,12 @@ public final class KillauraCheck extends Check
         stopUsing();
         closeContainer();
         awaitingSwing = false;
+        lockTarget = -1;
+        pathSize = 0;
+        clearLock();
+        intervalCount = 0;
+        timingWindows = 0;
+        lastResetTick = Long.MIN_VALUE / 2;
     }
 
     // ---- state tracking ------------------------------------------------------------------------
@@ -177,10 +267,14 @@ public final class KillauraCheck extends Check
         PacketTypeCommon type = event.getPacketType();
         if (type == PacketType.Play.Client.ANIMATION) {
             onSwing();
+            onCooldownReset();
         } else if (type == PacketType.Play.Client.CLOSE_WINDOW) {
             closeContainer();
         } else if (type == PacketType.Play.Client.HELD_ITEM_CHANGE) {
             stopUsing();
+            onCooldownReset();
+            // A new weapon: its cooldown differs, earlier intervals say nothing about it.
+            intervalCount = 0;
         } else if (type == PacketType.Play.Client.PLAYER_DIGGING && (usingConfirmed || pendingUseEpoch >= 0)
                 && new WrapperPlayClientPlayerDigging(event).getAction() == DiggingAction.RELEASE_USE_ITEM) {
             stopUsing();
@@ -230,8 +324,14 @@ public final class KillauraCheck extends Check
         containerOpen = false;
     }
 
+    /** A swing (at an entity or at air) or a slot change resets the vanilla attack cooldown. */
+    void onCooldownReset() {
+        lastResetTick = player.clientTicks();
+    }
+
     @Override
     public void onClientTick() {
+        recordLockPath();
         if (awaitingSwing) {
             awaitingSwing = false;
             if (checkNoSwing && player.tickEndMode() && !isExempt()) {
@@ -262,6 +362,14 @@ public final class KillauraCheck extends Check
         if (isExempt()) {
             lowerBuffer();
             return;
+        }
+        if (checkCooldownTiming && player.tickEndMode()) {
+            cooldownTiming(tick);
+        }
+        // The attack itself resets the cooldown (the swing that follows does it again, same tick).
+        lastResetTick = tick;
+        if (checkRotationLock && !player.vehicle().inVehicle()) {
+            rotationLock(attack.entityId());
         }
         if (checkNoSwing && player.tickEndMode()) {
             awaitingSwing = true;
@@ -316,6 +424,224 @@ public final class KillauraCheck extends Check
         } else {
             lowerBuffer();
         }
+    }
+
+    // ---- rotation-lock --------------------------------------------------------------------------
+
+    private void recordLockPath() {
+        if (lockTarget < 0) {
+            return;
+        }
+        NearbyPlayers tracked = player.component(trackedKey);
+        int index = tracked.indexOf(lockTarget);
+        if (index < 0) {
+            lockTarget = -1;
+            pathSize = 0;
+            return;
+        }
+        int slot = (pathHead + pathSize) % LOCK_HISTORY;
+        if (pathSize == LOCK_HISTORY) {
+            pathHead = (pathHead + 1) % LOCK_HISTORY;
+        } else {
+            pathSize++;
+        }
+        pathX[slot] = tracked.x(index);
+        pathY[slot] = tracked.y(index);
+        pathZ[slot] = tracked.z(index);
+        pathHeight[slot] = tracked.height(index);
+    }
+
+    void rotationLock(int entityId) {
+        NearbyPlayers tracked = player.component(trackedKey);
+        int index = tracked.indexOf(entityId);
+        MovementState movement = player.movement();
+        if (index < 0 || !movement.positionKnown() || !movement.rotationKnown()) {
+            return;
+        }
+        if (entityId != lockTarget) {
+            // New target: its path starts now; the window keeps counting across targets.
+            lockTarget = entityId;
+            pathHead = 0;
+            pathSize = 0;
+            return;
+        }
+        double horizontal = Math.hypot(tracked.x(index) - movement.x(), tracked.z(index) - movement.z());
+        if (horizontal < lockMinDistance || horizontal > LOCK_MAX_DISTANCE) {
+            return;
+        }
+        double eyeHeight = player.pose().sneaking()
+                ? FreecamCheck.SNEAKING_EYE_HEIGHT : FreecamCheck.STANDING_EYE_HEIGHT;
+        eyeHeight *= player.attributes().scale();
+        float yaw = movement.yaw();
+        float pitch = movement.pitch();
+        double error = Math.min(
+                pathLockError(movement.x(), movement.y() + eyeHeight, movement.z(), yaw, pitch, tracked, index),
+                pathLockError(movement.lastX(), movement.lastY() + eyeHeight, movement.lastZ(), yaw, pitch,
+                        tracked, index));
+        boolean locked = error <= 1.0;
+        pushLock(locked, error);
+        if (debugging()) {
+            debug("rotation-lock entity=" + entityId + " error=" + CombatOptions.number(error)
+                    + " locked=" + lockedCount + "/" + lockSize);
+        }
+        if (lockSize >= lockWindow && lockedCount >= lockMinAttacks) {
+            String details = "rotation-lock entity=" + entityId + " locked=" + lockedCount + "/" + lockSize
+                    + " best=" + CombatOptions.number(bestLockError);
+            clearLock();
+            direct(details);
+        }
+    }
+
+    /**
+     * Smallest normalised lock error over the target's path (current spot plus interpolated segments):
+     * {@code max(yawError / lock-yaw, pitchError / lock-pitch)} with the pitch error to the nearest of
+     * the three aim points. {@code <= 1} means locked.
+     */
+    private double pathLockError(double eyeX, double eyeY, double eyeZ, float yaw, float pitch,
+                                 NearbyPlayers tracked, int index) {
+        double best = lockError(eyeX, eyeY, eyeZ, yaw, pitch,
+                tracked.x(index), tracked.y(index), tracked.z(index), tracked.height(index));
+        double prevX = tracked.x(index);
+        double prevY = tracked.y(index);
+        double prevZ = tracked.z(index);
+        for (int i = pathSize - 1; i >= 0; i--) {
+            int slot = (pathHead + i) % LOCK_HISTORY;
+            double x = pathX[slot];
+            double y = pathY[slot];
+            double z = pathZ[slot];
+            for (int step = 0; step < LOCK_SEGMENT_STEPS; step++) {
+                double t = (double) step / LOCK_SEGMENT_STEPS;
+                double error = lockError(eyeX, eyeY, eyeZ, yaw, pitch,
+                        x + (prevX - x) * t, y + (prevY - y) * t, z + (prevZ - z) * t, pathHeight[slot]);
+                if (error < best) {
+                    best = error;
+                }
+            }
+            prevX = x;
+            prevY = y;
+            prevZ = z;
+        }
+        return best;
+    }
+
+    private double lockError(double eyeX, double eyeY, double eyeZ, float yaw, float pitch,
+                             double feetX, double feetY, double feetZ, double height) {
+        double dx = feetX - eyeX;
+        double dz = feetZ - eyeZ;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        if (horizontal < 1.0e-6) {
+            return Double.MAX_VALUE;
+        }
+        double wantYaw = Math.toDegrees(Math.atan2(dz, dx)) - 90.0;
+        double yawError = Math.abs(AimCheck.wrap(yaw - wantYaw));
+        double pitchError = Math.min(pitchError(pitch, feetY - eyeY, horizontal),
+                Math.min(pitchError(pitch, feetY + height * 0.5 - eyeY, horizontal),
+                        pitchError(pitch, feetY + height * EYE_FRACTION - eyeY, horizontal)));
+        return Math.max(yawError / lockYawDegrees, pitchError / lockPitchDegrees);
+    }
+
+    private static double pitchError(float pitch, double dy, double horizontal) {
+        return Math.abs(pitch + Math.toDegrees(Math.atan2(dy, horizontal)));
+    }
+
+    private void pushLock(boolean locked, double error) {
+        if (lockSize == lockWindow) {
+            if (lockOutcomes[lockHead]) {
+                lockedCount--;
+            }
+            lockHead = (lockHead + 1) % lockWindow;
+            lockSize--;
+        }
+        lockOutcomes[(lockHead + lockSize) % lockWindow] = locked;
+        lockSize++;
+        if (locked) {
+            lockedCount++;
+        }
+        bestLockError = lockSize == 1 ? error : Math.min(bestLockError, error);
+    }
+
+    private void clearLock() {
+        lockHead = 0;
+        lockSize = 0;
+        lockedCount = 0;
+        bestLockError = 0.0;
+    }
+
+    // ---- cooldown-timing ------------------------------------------------------------------------
+
+    /** Ticks until the vanilla attack cooldown is full again, or -1 when it is not judged. */
+    int cooldownTicks() {
+        AttributeState attributes = player.attributes();
+        if (attributes.pending()) {
+            return -1;
+        }
+        double speed = attributes.value(AttributeState.ATTACK_SPEED);
+        if (!(speed > 0.0)) {
+            return -1;
+        }
+        // getAttackStrengthScale(0.5) >= 1  <=>  ticks since reset >= 20 / speed - 0.5
+        int ticks = (int) Math.ceil(20.0 / speed - 0.5);
+        return ticks >= MIN_TIMED_COOLDOWN ? ticks : -1;
+    }
+
+    void cooldownTiming(long tick) {
+        int cooldown = cooldownTicks();
+        long since = tick - lastResetTick;
+        if (cooldown < 0 || since <= 0 || since > 4L * cooldown) {
+            intervalCount = 0;
+            timingWindows = 0;
+            return;
+        }
+        int offset = (int) since - cooldown;
+        if (offset < -1 || offset > 2) {
+            // Earlier than the cooldown allows (spam click) or clearly waiting: a human rhythm.
+            intervalCount = 0;
+            timingWindows = 0;
+            return;
+        }
+        if (intervalCount == timingWindow) {
+            System.arraycopy(intervals, 1, intervals, 0, timingWindow - 1);
+            intervalCount--;
+        }
+        intervals[intervalCount++] = (int) since;
+        if (intervalCount < timingWindow) {
+            return;
+        }
+        int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
+        for (int i = 0; i < intervalCount; i++) {
+            min = Math.min(min, intervals[i]);
+            max = Math.max(max, intervals[i]);
+        }
+        int exact = 0;
+        for (int i = 0; i < intervalCount; i++) {
+            if (intervals[i] == min) {
+                exact++;
+            }
+        }
+        if (max - min > 1 || exact < timingMinExact) {
+            timingWindows = 0;
+            return;
+        }
+        String details = "cooldown-timing interval=" + min + " cooldown=" + cooldown
+                + " exact=" + exact + "/" + intervalCount + " windows=" + (timingWindows + 1);
+        intervalCount = 0;
+        if (++timingWindows < TIMING_WINDOWS) {
+            if (debugging()) {
+                debug(details);
+            }
+            return;
+        }
+        timingWindows = 0;
+        direct(details);
+    }
+
+    /** Signals that aggregate many attacks themselves: their window is the buffer. */
+    private void direct(String details) {
+        if (debugging()) {
+            debug(details);
+        }
+        violation(details);
     }
 
     private void flag(double weight, String details) {

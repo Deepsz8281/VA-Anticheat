@@ -319,6 +319,8 @@ class MeteorCombatTest {
             Fixture fixture = new Fixture();
             fixture.player.enableTickEndMode();
             fixture.tracked.spawn(TARGET_ID, 0.5, FEET_Y, 2.5);
+            // A human crosshair on the body, not exactly on an aura aim point (rotation-lock).
+            fixture.rotateTo(2.0f, 4.0f);
             KillauraCheck killaura = fixture.check(KillauraCheck.class);
             for (int i = 0; i < 20; i++) {
                 fixture.attack(TARGET_ID);

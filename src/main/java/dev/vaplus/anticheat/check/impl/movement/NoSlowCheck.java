@@ -18,7 +18,9 @@ import dev.vaplus.anticheat.check.PacketCheck;
 import dev.vaplus.anticheat.check.PositionCheck;
 import dev.vaplus.anticheat.movement.MovementUpdate;
 import dev.vaplus.anticheat.player.PlayerData;
+import dev.vaplus.anticheat.player.state.AttributeState;
 import dev.vaplus.anticheat.player.state.ExemptionCause;
+import dev.vaplus.anticheat.player.state.TrackedEffect;
 import dev.vaplus.anticheat.simulation.SimulationResult;
 
 import java.util.List;
@@ -44,6 +46,18 @@ import java.util.List;
  * no) input pays the buffer back. Skipped simulations (unknown or special blocks, liquids, pending
  * attribute/effect/world changes, vehicles, flight, gliding) are never judged.
  *
+ * <p><b>Speed bound (air, jumps, bunny hops).</b> The candidate rule above only judges plain ground
+ * ticks, so a NoSlow that jumps or hops while eating would never be judged. Every simulated
+ * single-tick packet while the use is confirmed (ground or air) is therefore also checked against an
+ * upper bound that needs no candidate: with the slowed input (at most {@code 0.2 × 0.98 × √2}) the
+ * horizontal speed of a tick is at most
+ * {@code previous × friction + acceleration(friction)} over every vanilla friction (air 0.91, default
+ * 0.6, slime 0.8, ice 0.98, blue ice 0.989; ground acceleration {@code speed × 0.216 / f³}), with the
+ * movement-speed attribute, Speed levels and the sprint multiplier all counted generously, plus the
+ * 0.2 sprint-jump boost on a jump tick while the client claims to sprint. The client's ground flag is
+ * not trusted (the maximum covers both). The excess above {@code bound-tolerance} is summed with 5%
+ * decay per tick; {@code bound-threshold} is one violation. Collisions only remove speed.
+ *
  * <p>Sprinting while using an item is covered by the same rule: the engine only has an unslowed
  * candidate for it. UNCONFIRMED: the vanilla index/bit of the flag on every supported version
  * (verified by reading, not by capture) and that the own-entity metadata is always sent to the
@@ -62,6 +76,14 @@ public final class NoSlowCheck extends Check implements PositionCheck, PacketChe
     public static final double DEFAULT_MIN_SPEED = 0.12;
     /** TUNING: residual (blocks) the unslowed candidate may have; plus engine uncertainty. */
     public static final double DEFAULT_THRESHOLD = 0.02;
+    /** TUNING: blocks per tick above the slowed speed bound that are ignored (entity pushing, rounding). */
+    public static final double DEFAULT_BOUND_TOLERANCE = 0.008;
+    /** TUNING: summed excess (blocks) that is one violation; NoSlow hops add about 0.015 per tick. */
+    public static final double DEFAULT_BOUND_THRESHOLD = 0.1;
+    /** Largest slowed input vector: 0.98 per key, × 0.2 for the item use, diagonal. */
+    static final double SLOWED_INPUT = 0.98 * 0.2 * Math.sqrt(2.0);
+    private static final double[] FRICTIONS = {0.6, 0.8, 0.98, 0.989};
+    private static final double BOUND_DECAY = 0.95;
 
     public static final CheckDescriptor DESCRIPTOR = CheckDescriptor.builder("noslow", CheckCategory.MOVEMENT)
             .displayName("NoSlow")
@@ -82,6 +104,14 @@ public final class NoSlowCheck extends Check implements PositionCheck, PacketChe
     private int graceTicks = DEFAULT_GRACE_TICKS;
     private double minSpeed = DEFAULT_MIN_SPEED;
     private double threshold = DEFAULT_THRESHOLD;
+    private boolean checkBound = true;
+    private double boundTolerance = DEFAULT_BOUND_TOLERANCE;
+    private double boundThreshold = DEFAULT_BOUND_THRESHOLD;
+
+    private boolean previousKnown;
+    private double previousMoved;
+    private double previousDy;
+    private double boundScore;
 
     /** Generation counter: invalidates acknowledgement tasks of superseded flag changes. */
     private int epoch;
@@ -101,6 +131,11 @@ public final class NoSlowCheck extends Check implements PositionCheck, PacketChe
         minSpeed = Double.isFinite(speed) && speed >= 0.05 && speed <= 2.0 ? speed : DEFAULT_MIN_SPEED;
         double tolerance = options.getDouble("threshold", DEFAULT_THRESHOLD);
         threshold = Double.isFinite(tolerance) && tolerance >= 0.0 && tolerance <= 1.0 ? tolerance : DEFAULT_THRESHOLD;
+        checkBound = options.getBoolean("check-bound", true);
+        double slack = options.getDouble("bound-tolerance", DEFAULT_BOUND_TOLERANCE);
+        boundTolerance = Double.isFinite(slack) && slack >= 0.0 && slack <= 0.5 ? slack : DEFAULT_BOUND_TOLERANCE;
+        double limit = options.getDouble("bound-threshold", DEFAULT_BOUND_THRESHOLD);
+        boundThreshold = Double.isFinite(limit) && limit > 0.0 && limit <= 5.0 ? limit : DEFAULT_BOUND_THRESHOLD;
     }
 
     @Override
@@ -168,17 +203,27 @@ public final class NoSlowCheck extends Check implements PositionCheck, PacketChe
         epoch++;
         confirmed = false;
         usingTicks = 0;
+        boundScore = 0.0;
     }
 
     // --- judging -------------------------------------------------------------------------------
 
     @Override
     public void onPosition(MovementUpdate update) {
+        boolean hadPrevious = previousKnown;
+        double lastMoved = previousMoved;
+        double lastDy = previousDy;
+        previousKnown = update.elapsedTicks() <= 1 && !update.teleport() && !update.firstPosition();
+        previousMoved = update.horizontalDistance();
+        previousDy = update.deltaY();
         if (!confirmed) {
             return;
         }
         usingTicks += Math.max(1, update.elapsedTicks());
         SimulationResult result = update.simulation();
+        if (checkBound && hadPrevious && usingTicks > graceTicks && boundJudgeable(update, result)) {
+            judgeBound(update.horizontalDistance(), lastMoved, update.deltaY(), lastDy);
+        }
         if (!result.complete() || result.ticksSimulated() != 1 || usingTicks <= graceTicks || isExempt()
                 || update.teleport() || update.firstPosition()
                 || !update.fromGround() || !result.predictedOnGround()
@@ -219,6 +264,65 @@ public final class NoSlowCheck extends Check implements PositionCheck, PacketChe
                     + " offset=" + MovementOptions.number(result.horizontalOffset())
                     + " uncertainty=" + MovementOptions.number(result.uncertainty()));
         }
+    }
+
+    private boolean boundJudgeable(MovementUpdate update, SimulationResult result) {
+        if (!result.complete() || result.ticksSimulated() != 1 || update.elapsedTicks() > 1 || isExempt()
+                || update.teleport() || update.firstPosition()
+                || player.pose().gliding() || player.pose().swimming() || player.vehicle().inVehicle()
+                || player.abilities().flying()) {
+            return false;
+        }
+        // No server velocity in the winning candidate (knockback, explosions are exempt anyway).
+        return result.candidateIndex() / 9 >> 3 == 0;
+    }
+
+    /**
+     * Decision logic on primitives (tests): horizontal distance of this and of the previous tick and
+     * the vertical motion of both, while the item use is confirmed.
+     */
+    void judgeBound(double moved, double previous, double dy, double previousDy) {
+        double bound = speedBound(previous);
+        boolean jumped = dy > 0.2 && previousDy <= 0.0;
+        if (jumped && (player.pose().sprinting() || player.pose().sprintKey())) {
+            bound += dev.vaplus.anticheat.simulation.PhysicsConstants.SPRINT_JUMP_BOOST;
+        }
+        double excess = moved - bound - boundTolerance;
+        boundScore = Math.max(0.0, boundScore * BOUND_DECAY + excess);
+        if (boundScore <= boundThreshold) {
+            return;
+        }
+        if (debugging()) {
+            debug("over slowed bound: moved=" + MovementOptions.number(moved) + " bound="
+                    + MovementOptions.number(bound) + " score=" + MovementOptions.number(boundScore));
+        }
+        boundScore = 0.0;
+        violation("bound moved=" + MovementOptions.number(moved)
+                + " limit=" + MovementOptions.number(bound)
+                + " using-ticks=" + usingTicks
+                + (jumped ? " jump" : ""));
+    }
+
+    /** Largest horizontal distance a slowed player can cover this tick after {@code previous}. */
+    double speedBound(double previous) {
+        double speed = Math.max(player.attributes().value(AttributeState.MOVEMENT_SPEED), 0.0)
+                * (1.0 + 0.2 * player.effects().level(TrackedEffect.SPEED))
+                * dev.vaplus.anticheat.simulation.PhysicsConstants.SPRINT_MULTIPLIER;
+        double bound = previous * dev.vaplus.anticheat.simulation.PhysicsConstants.HORIZONTAL_DRAG
+                + dev.vaplus.anticheat.simulation.PhysicsConstants.AIR_ACCELERATION
+                * dev.vaplus.anticheat.simulation.PhysicsConstants.SPRINT_MULTIPLIER * SLOWED_INPUT;
+        for (double friction : FRICTIONS) {
+            double ground = previous * friction * dev.vaplus.anticheat.simulation.PhysicsConstants.HORIZONTAL_DRAG
+                    + speed * (dev.vaplus.anticheat.simulation.PhysicsConstants.GROUND_ACCEL_NUMERATOR
+                    / (friction * friction * friction)) * SLOWED_INPUT;
+            bound = Math.max(bound, ground);
+        }
+        return bound;
+    }
+
+    /** Summed excess over the slowed speed bound (tests, diagnostics). */
+    public double boundScore() {
+        return boundScore;
     }
 
     /** Whether the item-use flag is currently confirmed (tests, diagnostics). */

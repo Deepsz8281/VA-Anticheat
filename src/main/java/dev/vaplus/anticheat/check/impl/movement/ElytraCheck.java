@@ -3,13 +3,17 @@ package dev.vaplus.anticheat.check.impl.movement;
 import com.github.retrooper.packetevents.event.PacketReceiveEvent;
 import com.github.retrooper.packetevents.event.PacketSendEvent;
 import com.github.retrooper.packetevents.protocol.component.ComponentTypes;
+import com.github.retrooper.packetevents.protocol.entity.type.EntityTypes;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.protocol.packettype.PacketTypeCommon;
+import com.github.retrooper.packetevents.util.Vector3d;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientEntityAction;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDestroyEntities;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetPlayerInventory;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetSlot;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems;
 import dev.vaplus.anticheat.check.BlockCheck;
 import dev.vaplus.anticheat.check.Check;
@@ -25,6 +29,7 @@ import dev.vaplus.anticheat.check.PositionCheck;
 import dev.vaplus.anticheat.module.ComponentKey;
 import dev.vaplus.anticheat.movement.MovementUpdate;
 import dev.vaplus.anticheat.player.PlayerData;
+import dev.vaplus.anticheat.player.state.AttributeState;
 import dev.vaplus.anticheat.player.state.EffectState;
 import dev.vaplus.anticheat.player.state.ExemptionCause;
 import dev.vaplus.anticheat.player.state.TrackedEffect;
@@ -34,6 +39,7 @@ import dev.vaplus.anticheat.world.mirror.BlockProperties;
 import dev.vaplus.anticheat.world.mirror.BlockSnapshot;
 import dev.vaplus.anticheat.world.mirror.WorldMirror;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -60,9 +66,21 @@ import java.util.List;
  * player reset the streaks; levitation, slow falling, pending effects, flight, vehicles and
  * creative/spectator (category exemption) are skipped.
  *
- * <p>Known bypasses: speed hacks that keep descending, rocket-boost multipliers (speed is not
- * bounded here), and hacks that only climb for less than {@code climb-ticks}. All numbers are TUNING
- * values. Experimental.
+ * <p><b>prediction</b> (ElytraFly, ElytraBoost): gliding has no player input, so the next movement
+ * is fully determined by the previous movement, the look direction the client sent with the packet
+ * and gravity ({@link GlidePhysics}). Every gliding tick in free air with a known previous movement
+ * is predicted. The prediction is a shadow glide: vanilla physics continued from an anchor (the real
+ * movement, re-anchored every {@code SHADOW_TICKS}), so a hack that adds only a little per tick still
+ * drifts away. A 3D difference above {@code max-offset} adds 1 to a score that decays by 5% per
+ * judged tick and re-anchors the shadow; {@code prediction-score} triggers a violation. Fly hacks that set their own speed and
+ * client-side boosts (a fake rocket that only exists on the client) both leave the physics at once.
+ * A real rocket is only accepted when the <em>server</em> spawned a firework within
+ * {@code ROCKET_RADIUS} blocks of the player; prediction pauses while it exists and for
+ * {@code ROCKET_AFTER_TICKS} after it is destroyed. An item use alone only pauses prediction for
+ * {@code USE_GRACE_TICKS} (the spawn packet follows the use), so sending use packets buys nothing.
+ *
+ * <p>Known bypasses: hacks that only climb for less than {@code climb-ticks} and stay within
+ * {@code max-offset} of vanilla physics. All numbers are TUNING values. Experimental.
  *
  * <p>Glide starts ({@code START_FLYING_WITH_ELYTRA}) a vanilla client cannot send (Grim ElytraA-I):
  * <ul>
@@ -96,6 +114,21 @@ public final class ElytraCheck extends Check implements PositionCheck, BlockChec
     public static final double DEFAULT_HOVER_HORIZONTAL = 0.05;
     public static final int DEFAULT_CLIMB_TICKS = 100;
     public static final int DEFAULT_BOOST_GRACE_TICKS = 80;
+    /** TUNING: 3D blocks per tick the movement may differ from the predicted glide. */
+    public static final double DEFAULT_MAX_OFFSET = 0.03;
+    /** TUNING: decayed count of offending ticks that is one violation. */
+    public static final double DEFAULT_PREDICTION_SCORE = 5.0;
+    /** Fireworks spawned this close to the player count as its rocket. */
+    static final double ROCKET_RADIUS = 4.0;
+    /** Ticks after the rocket was destroyed before prediction resumes (boost momentum, latency). */
+    static final int ROCKET_AFTER_TICKS = 10;
+    /** Ticks an item use pauses prediction while the server's rocket spawn is on its way. */
+    static final int USE_GRACE_TICKS = 5;
+    /** Gliding ticks before prediction starts (the start tick mixes ground and air physics). */
+    static final int MIN_GLIDE_TICKS = 3;
+    /** Ticks after which the shadow glide is re-anchored to the real movement (float drift). */
+    static final int SHADOW_TICKS = 20;
+    private static final double SCORE_DECAY = 0.95;
     /** Half the player width plus a margin for the free-air scan. */
     private static final double SCAN_REACH = 0.5;
 
@@ -127,6 +160,23 @@ public final class ElytraCheck extends Check implements PositionCheck, BlockChec
 
     private int hoverTicks;
     private int climbTicks;
+
+    private boolean checkPrediction = true;
+    private double maxOffset = DEFAULT_MAX_OFFSET;
+    private double predictionScore = DEFAULT_PREDICTION_SCORE;
+    private double score;
+    /** Shadow glide: vanilla physics continued from the anchor, so small per-tick cheats accumulate. */
+    private boolean shadowKnown;
+    private double shadowX;
+    private double shadowY;
+    private double shadowZ;
+    private int shadowAge;
+    private int glideTicks;
+    private int[] rockets = new int[4];
+    private int rocketCount;
+    private long rocketEndTick = Long.MIN_VALUE / 2;
+    private long lastUseTick = Long.MIN_VALUE / 2;
+    private final double[] predicted = new double[3];
     private long lastBoostTick = Long.MIN_VALUE;
     private long seenVelocities = -1L;
 
@@ -163,6 +213,11 @@ public final class ElytraCheck extends Check implements PositionCheck, BlockChec
         climbTicksLimit = bounded(options.getInt("climb-ticks", DEFAULT_CLIMB_TICKS), 20, 6000, DEFAULT_CLIMB_TICKS);
         boostGraceTicks = bounded(options.getInt("boost-grace-ticks", DEFAULT_BOOST_GRACE_TICKS), 0, 1200,
                 DEFAULT_BOOST_GRACE_TICKS);
+        checkPrediction = options.getBoolean("check-prediction", true);
+        maxOffset = MovementOptions.tolerance(options, "max-offset", DEFAULT_MAX_OFFSET);
+        double scoreLimit = options.getDouble("prediction-score", DEFAULT_PREDICTION_SCORE);
+        predictionScore = Double.isFinite(scoreLimit) && scoreLimit >= 1.0 && scoreLimit <= 100.0
+                ? scoreLimit : DEFAULT_PREDICTION_SCORE;
         checkStartGliding = options.getBoolean("check-start-gliding", true);
         checkStartJump = options.getBoolean("check-start-jump", true);
         checkStartFrequency = options.getBoolean("check-start-frequency", true);
@@ -181,6 +236,11 @@ public final class ElytraCheck extends Check implements PositionCheck, BlockChec
     @Override
     protected void onReset() {
         streakReset();
+        predictionReset();
+        score = 0.0;
+        rocketCount = 0;
+        rocketEndTick = Long.MIN_VALUE / 2;
+        lastUseTick = Long.MIN_VALUE / 2;
         lastBoostTick = Long.MIN_VALUE;
         seenVelocities = -1L;
         glideThisTick = false;
@@ -228,9 +288,56 @@ public final class ElytraCheck extends Check implements PositionCheck, BlockChec
             if (index >= 0 && index < armor.length) {
                 onArmor(index, glider(packet.getStack()), event.getTasksAfterSend());
             }
+        } else if (type == PacketType.Play.Server.SPAWN_ENTITY) {
+            WrapperPlayServerSpawnEntity packet = new WrapperPlayServerSpawnEntity(event);
+            if (packet.getEntityType() == EntityTypes.FIREWORK_ROCKET) {
+                Vector3d position = packet.getPosition();
+                onFireworkSpawn(packet.getEntityId(), position.getX(), position.getY(), position.getZ());
+            }
+        } else if (type == PacketType.Play.Server.DESTROY_ENTITIES) {
+            if (rocketCount > 0) {
+                for (int id : new WrapperPlayServerDestroyEntities(event).getEntityIds()) {
+                    onEntityDestroyed(id);
+                }
+            }
         } else if (type == PacketType.Play.Server.JOIN_GAME || type == PacketType.Play.Server.RESPAWN) {
             armorUnknown();
+            rocketCount = 0;
         }
+    }
+
+    /** Server spawned a firework; one near the player is (possibly) its rocket. */
+    void onFireworkSpawn(int entityId, double x, double y, double z) {
+        if (!player.movement().positionKnown()) {
+            return;
+        }
+        double dx = x - player.movement().x();
+        double dy = y - player.movement().y();
+        double dz = z - player.movement().z();
+        if (dx * dx + dy * dy + dz * dz > ROCKET_RADIUS * ROCKET_RADIUS) {
+            return;
+        }
+        if (rocketCount == rockets.length) {
+            rockets = Arrays.copyOf(rockets, rockets.length * 2);
+        }
+        rockets[rocketCount++] = entityId;
+        predictionReset();
+    }
+
+    /** Server destroyed an entity; ends a tracked rocket. */
+    void onEntityDestroyed(int entityId) {
+        for (int i = 0; i < rocketCount; i++) {
+            if (rockets[i] == entityId) {
+                rockets[i] = rockets[--rocketCount];
+                rocketEndTick = player.clientTicks();
+                return;
+            }
+        }
+    }
+
+    /** A server-spawned rocket exists, ended moments ago, or an item use was just sent. */
+    private boolean rocketBoosting(long now) {
+        return rocketCount > 0 || now - rocketEndTick <= ROCKET_AFTER_TICKS || now - lastUseTick <= USE_GRACE_TICKS;
     }
 
     /** A usable glider: an elytra or an item with the glider component that is not about to break. */
@@ -358,6 +465,7 @@ public final class ElytraCheck extends Check implements PositionCheck, BlockChec
             armorUnknown();
             // Rockets are used from the hand (USE_ITEM) or against a block; both may boost.
             lastBoostTick = player.clientTicks();
+            lastUseTick = player.clientTicks();
             streakReset();
         }
     }
@@ -375,16 +483,98 @@ public final class ElytraCheck extends Check implements PositionCheck, BlockChec
             lastBoostTick = now;
         }
         seenVelocities = registered;
-        if (!update.positionChanged() || update.firstPosition() || update.teleport() || !judgeable(now)) {
+        if (!update.positionChanged() || update.firstPosition() || update.teleport()) {
             streakReset();
+            predictionReset();
             return;
         }
-        if (!freeAir(update)) {
+        boolean free = glidingPhysics() && freeAir(update);
+        if (checkPrediction) {
+            predict(update, now, free);
+        }
+        if (!free || !judgeable(now)) {
             streakReset();
             return;
         }
         int ticks = Math.max(1, update.elapsedTicks());
         judge(ticks, update.deltaY(), update.horizontalDistance());
+    }
+
+    /** Pure glide physics apply: gliding, no exemption, no flight, vehicle, levitation or server velocity. */
+    private boolean glidingPhysics() {
+        if (isExempt() || !player.pose().gliding() || player.abilities().flying() || player.vehicle().inVehicle()) {
+            return false;
+        }
+        EffectState effects = player.effects();
+        return !effects.has(TrackedEffect.LEVITATION) && !effects.anyPending() && !player.attributes().pending()
+                && player.component(velocityKey).size() == 0;
+    }
+
+    private void predict(MovementUpdate update, long now, boolean free) {
+        boolean usable = free && update.elapsedTicks() <= 1 && player.movement().rotationKnown()
+                && !rocketBoosting(now);
+        if (!usable) {
+            predictionReset();
+            return;
+        }
+        double dx = update.deltaX();
+        double dy = update.deltaY();
+        double dz = update.deltaZ();
+        glideTicks++;
+        if (shadowKnown && glideTicks > MIN_GLIDE_TICKS) {
+            GlidePhysics.next(shadowX, shadowY, shadowZ, player.movement().yaw(), player.movement().pitch(),
+                    gravity(shadowY), predicted);
+            boolean offending = judgePrediction(dx - predicted[0], dy - predicted[1], dz - predicted[2]);
+            if (!offending && ++shadowAge < SHADOW_TICKS) {
+                shadowX = predicted[0];
+                shadowY = predicted[1];
+                shadowZ = predicted[2];
+                return;
+            }
+        }
+        shadowKnown = true;
+        shadowAge = 0;
+        shadowX = dx;
+        shadowY = dy;
+        shadowZ = dz;
+    }
+
+    /** Decision logic on primitives (tests): difference between the actual and the predicted glide movement. */
+    boolean judgePrediction(double offsetX, double offsetY, double offsetZ) {
+        double offset = Math.sqrt(offsetX * offsetX + offsetY * offsetY + offsetZ * offsetZ);
+        score *= SCORE_DECAY;
+        if (offset <= maxOffset) {
+            return false;
+        }
+        score += 1.0;
+        if (debugging()) {
+            debug("prediction offset=" + MovementOptions.number(offset) + " score=" + MovementOptions.number(score));
+        }
+        if (score >= predictionScore) {
+            score = 0.0;
+            if (raiseBuffer(1.0)) {
+                violation("prediction offset=" + MovementOptions.number(offset)
+                        + " dx=" + MovementOptions.number(offsetX)
+                        + " dy=" + MovementOptions.number(offsetY)
+                        + " dz=" + MovementOptions.number(offsetZ));
+            }
+        }
+        return true;
+    }
+
+    /** Effective gravity: the attribute; 0.01 with Slow Falling while not rising. */
+    private double gravity(double vy) {
+        double gravity = player.attributes().value(AttributeState.GRAVITY);
+        if (player.effects().has(TrackedEffect.SLOW_FALLING) && vy <= 0.0) {
+            gravity = Math.min(gravity, dev.vaplus.anticheat.simulation.PhysicsConstants.SLOW_FALLING_GRAVITY);
+        }
+        return gravity;
+    }
+
+    private void predictionReset() {
+        shadowKnown = false;
+        shadowAge = 0;
+        glideTicks = 0;
     }
 
     /** Decision logic on primitives (tests): one judgeable gliding packet in free air. */

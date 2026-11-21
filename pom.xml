@@ -24,7 +24,21 @@
         <paper.api.version>1.21.1-R0.1-SNAPSHOT</paper.api.version>
         <packetevents.version>2.14.0</packetevents.version>
         <junit.version>5.11.4</junit.version>
+        <!-- Developer build switch, see the "dev" profile. -->
+        <vaplus.dev>false</vaplus.dev>
+        <vaplus.jarSuffix></vaplus.jarSuffix>
     </properties>
+
+    <profiles>
+        <!-- mvn -Pdev package: developer jar with /spawnbot test bots (never for production). -->
+        <profile>
+            <id>dev</id>
+            <properties>
+                <vaplus.dev>true</vaplus.dev>
+                <vaplus.jarSuffix>-dev</vaplus.jarSuffix>
+            </properties>
+        </profile>
+    </profiles>
 
     <repositories>
         <repository>
@@ -61,13 +75,14 @@
     </dependencies>
 
     <build>
-        <finalName>VAPlus-${project.version}</finalName>
+        <finalName>VAPlus-${project.version}${vaplus.jarSuffix}</finalName>
         <resources>
             <resource>
                 <directory>src/main/resources</directory>
                 <filtering>true</filtering>
                 <includes>
                     <include>plugin.yml</include>
+                    <include>vaplus-build.properties</include>
                 </includes>
             </resource>
             <resource>
@@ -75,6 +90,7 @@
                 <filtering>false</filtering>
                 <excludes>
                     <exclude>plugin.yml</exclude>
+                    <exclude>vaplus-build.properties</exclude>
                 </excludes>
             </resource>
         </resources>
