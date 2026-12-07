@@ -6,9 +6,13 @@ Built on [PacketEvents](https://github.com/retrooper/packetevents).
 ## Features
 
 - **Movement simulation** that replays vanilla physics per tick and flags what no legal input explains
-- **53 checks** in five categories, each with its own buffer, VL decay and punishment profile
+- **70 checks** in five categories, each with its own buffer, VL decay and punishment profile
 - **Anti health indicator**: hides health, absorption, equipment details and game modes of other
   entities from cheat clients
+- **Anti ESP / anti freecam**: players behind walls and buried containers stay hidden from the client
+  until it could see them
+- **Client mod blocking**: cheat clients and forbidden mods that announce themselves by brand or
+  plugin channel are flagged; a blocked channel kicks with a "remove this mod" message
 - **Xray obfuscation**, setbacks, violation logs (SQLite or MySQL/MariaDB) and a profiler
 - Reload everything at runtime with `/ac reload`
 
@@ -16,13 +20,23 @@ Built on [PacketEvents](https://github.com/retrooper/packetevents).
 
 | Category | Checks |
 |---|---|
-| Movement | Speed, Fly, Prediction, NoFall, Step, HighJump, FastLadder, Spider, Jesus, Phase, NoSlow, Sprint, Velocity, Elytra, Vehicle |
-| Combat | Reach, Hitbox, Killaura, Aim, SilentRotation, Triggerbot, Autoclicker, Criticals, Mace, ThroughWall, ESP, Interact, Baritone |
-| Packet | BadPackets, Timer, Blink, Post, Crasher, MultiActions, PacketOrder, Chat, ClientBrand |
-| World | Scaffold, Nuker, BlockReach, Breaking, FastBreak, FastPlace, FastUse, GhostHand, Freecam, FreecamPattern, FreecamBait, Xray |
-| Inventory | InventoryMove, ChestStealer, AutoArmor, AutoTotem |
+| Movement | Speed, Fly, Prediction, NoFall, Step, HighJump, FastLadder, Spider, Jesus, Phase, NoSlow, Sprint, Velocity, Elytra, Vehicle, NoWeb, EntitySpeed, SafeWalk, AntiHunger |
+| Combat | Reach, Hitbox, Killaura, Aim, SilentRotation, Triggerbot, Autoclicker, Criticals, Mace, ThroughWall, ESP, Interact, Baritone, Backtrack, KeepSprint, AutoPot, CrystalAura, InteractReach |
+| Packet | BadPackets, Timer, Blink, Post, Crasher, MultiActions, PacketOrder, Chat, ClientBrand, ClientMods, PingSpoof, AntiAFK, NoRotate |
+| World | Scaffold, Nuker, BlockReach, Breaking, FastBreak, FastPlace, FastUse, GhostHand, Freecam, FreecamPattern, FreecamBait, Xray, AutoFish, Tower |
+| Inventory | InventoryMove, ChestStealer, AutoArmor, AutoTotem, AutoTool, InventoryManager |
 
 Every check can be tuned or disabled under `checks.<id>` in `config.yml`.
+
+New and experimental checks ship in shadow mode (`options.log-only: true`): they alert and log but
+never set back or punish. Watch them with `/ac metrics <check>` on your server and remove
+`log-only` once the false-positive rate is acceptable. Shipped in shadow mode: NoWeb, EntitySpeed,
+SafeWalk, AntiHunger, Backtrack, KeepSprint, AutoPot, CrystalAura, InteractReach, PingSpoof,
+AntiAFK, NoRotate, AutoFish, Tower, AutoTotem, AutoTool, InventoryManager.
+
+ClientMods kicks only when a blocked plugin channel is registered. A match on the client brand
+alone is flagged without a kick, because brand patterns match anywhere in the brand; set
+`checks.clientmods.options.kick-on-brand: true` to kick on brand matches too.
 
 Anti-health-indicator prevention is configured separately under `anti-health-indicator`.
 Health scoreboards rendered as numbers need their objective names listed in
@@ -81,7 +95,7 @@ Never run the developer jar on a production server.
 | `/ac info <player>` | Show a player's state and violations |
 | `/ac logs <player> [page]` | Show the violation log |
 | `/ac profile` | Show check timings |
-| `/ac metrics` | Flags per check and engine state |
+| `/ac metrics [check\|reset]` | Flags per check and engine state; with a check: false-positive view (shadow flags, single-flag players, top players) |
 | `/ac debug <check\|all> [player]` | Debug output of checks |
 | `/ac reload` | Reload `config.yml` and `messages.yml` |
 
