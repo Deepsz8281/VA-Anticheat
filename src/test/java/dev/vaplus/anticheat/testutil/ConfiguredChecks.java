@@ -11,6 +11,7 @@ import java.util.List;
 public final class ConfiguredChecks {
 
     public static final List<CheckDescriptor> ROUND_8 = List.of(
+            dev.vaplus.anticheat.check.impl.packet.ClientModsCheck.DESCRIPTOR,
             dev.vaplus.anticheat.check.impl.movement.VelocityCheck.DESCRIPTOR,
             dev.vaplus.anticheat.check.impl.world.ScaffoldCheck.DESCRIPTOR,
             dev.vaplus.anticheat.check.impl.movement.PhaseCheck.DESCRIPTOR,
@@ -44,7 +45,23 @@ public final class ConfiguredChecks {
             dev.vaplus.anticheat.check.impl.packet.PacketOrderCheck.DESCRIPTOR,
             dev.vaplus.anticheat.check.impl.combat.BaritoneCheck.DESCRIPTOR,
             dev.vaplus.anticheat.check.impl.world.FreecamPatternCheck.DESCRIPTOR,
-            dev.vaplus.anticheat.check.impl.world.FreecamBaitCheck.DESCRIPTOR);
+            dev.vaplus.anticheat.check.impl.world.FreecamBaitCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.movement.NoWebCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.movement.EntitySpeedCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.movement.SafeWalkCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.inventory.AutoToolCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.packet.BacktrackCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.packet.PingSpoofCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.packet.AntiAfkCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.world.AutoFishCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.combat.KeepSprintCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.packet.NoRotateCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.world.TowerCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.combat.AutoPotCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.combat.CrystalAuraCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.combat.InteractReachCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.inventory.InventoryManagerCheck.DESCRIPTOR,
+            dev.vaplus.anticheat.check.impl.movement.AntiHungerCheck.DESCRIPTOR);
 
     private ConfiguredChecks() {
     }

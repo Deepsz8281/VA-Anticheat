@@ -26,8 +26,8 @@ import dev.vaplus.anticheat.player.state.ExemptionCause;
  * stored movement packets inside one tick.
  * <ul>
  *   <li>{@code burst}: a vanilla client sends at most one movement packet per tick, plus the answer
- *       to a server teleport (after {@code TELEPORT_CONFIRM}) and the position re-sync right before
- *       an item use. Every further movement packet in one tick is a released one; the buffer is
+ *       to a server teleport (after {@code TELEPORT_CONFIRM} of a teleport the server really sent)
+ *       and the position re-sync right before an item use (once per tick). Every further movement packet in one tick is a released one; the buffer is
  *       raised by the excess (at most 3), so a real blink release flags at once.</li>
  *   <li>{@code withheld}: vanilla sends a position packet at least every 20 ticks even while
  *       standing still ({@code LocalPlayer#sendPosition}). More than {@code max-silent-ticks} tick
@@ -62,6 +62,9 @@ public final class BlinkCheck extends Check implements PacketCheck, OutboundPack
     private boolean seenMovement;
     private boolean silentFlagged;
     private boolean dead;
+    private int unconfirmedTeleports;
+    private boolean useAllowanceThisTick;
+    static final int MAX_UNCONFIRMED_TELEPORTS = 8;
 
     public BlinkCheck(PlayerData player) {
         super(player, DESCRIPTOR);
@@ -94,15 +97,19 @@ public final class BlinkCheck extends Check implements PacketCheck, OutboundPack
         PacketTypeCommon type = event.getPacketType();
         if (WrapperPlayClientPlayerFlying.isFlying(type)) {
             onMovement();
-        } else if (type == PacketType.Play.Client.TELEPORT_CONFIRM || type == PacketType.Play.Client.USE_ITEM) {
-            allowance++;
+        } else if (type == PacketType.Play.Client.TELEPORT_CONFIRM) {
+            onTeleportConfirm();
+        } else if (type == PacketType.Play.Client.USE_ITEM) {
+            onUseItem();
         }
     }
 
     @Override
     public void onPacketSend(PacketSendEvent event) {
         PacketTypeCommon type = event.getPacketType();
-        if (type == PacketType.Play.Server.UPDATE_HEALTH) {
+        if (type == PacketType.Play.Server.PLAYER_POSITION_AND_LOOK) {
+            onServerTeleport();
+        } else if (type == PacketType.Play.Server.UPDATE_HEALTH) {
             dead = new WrapperPlayServerUpdateHealth(event).getHealth() <= 0.0f;
             if (dead) {
                 silentTicks = 0;
@@ -121,8 +128,28 @@ public final class BlinkCheck extends Check implements PacketCheck, OutboundPack
         silentFlagged = false;
     }
 
+    /** A server teleport the client will answer with an extra position packet. */
+    void onServerTeleport() {
+        unconfirmedTeleports = Math.min(MAX_UNCONFIRMED_TELEPORTS, unconfirmedTeleports + 1);
+    }
+
+    /**
+     * Only a confirm of a teleport the server really sent earns an extra movement packet: fake
+     * confirms used to buy one released packet each.
+     */
     void onTeleportConfirm() {
-        allowance++;
+        if (unconfirmedTeleports > 0) {
+            unconfirmedTeleports--;
+            allowance++;
+        }
+    }
+
+    /** The re-sync before an item use: one per tick at most, however many use packets arrive. */
+    void onUseItem() {
+        if (!useAllowanceThisTick) {
+            useAllowanceThisTick = true;
+            allowance++;
+        }
     }
 
     @Override
@@ -134,6 +161,7 @@ public final class BlinkCheck extends Check implements PacketCheck, OutboundPack
         boolean moved = movesThisTick > 0;
         movesThisTick = 0;
         allowance = 0;
+        useAllowanceThisTick = false;
         boolean exempt = isExempt() || player.vehicle().inVehicle();
 
         if (checkBurst && !exempt) {

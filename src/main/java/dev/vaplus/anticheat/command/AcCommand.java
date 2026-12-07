@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.logging.Level;
@@ -158,7 +159,8 @@ public final class AcCommand implements CommandExecutor, TabCompleter {
                 "y", String.format(Locale.ROOT, "%.3f", data.movement().y()),
                 "z", String.format(Locale.ROOT, "%.3f", data.movement().z()),
                 "ground", Boolean.toString(data.movement().onGround()),
-                "exemptions", exemptions.isEmpty() ? "-" : String.join(", ", exemptions)
+                "exemptions", exemptions.isEmpty() ? "-" : String.join(", ", exemptions),
+                "channels", channelList(data.clientChannels())
         };
         List<Component> lines = new ArrayList<>(messages.renderLines("info", pairs));
 
@@ -291,6 +293,10 @@ public final class AcCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage(Component.text("VA+ metrics reset."));
             return;
         }
+        if (args.length > 1) {
+            metricsDetail(sender, counters, args[1]);
+            return;
+        }
         List<Component> lines = new ArrayList<>();
         lines.add(Component.text("VA+ metrics - engine: " + governor.get().describe()));
         lines.add(Component.text("Players: " + players.size() + ", checks: " + checks.size()));
@@ -303,6 +309,38 @@ public final class AcCommand implements CommandExecutor, TabCompleter {
             lines.add(Component.text(entry.checkId() + ": " + entry.flags() + " flags / "
                     + entry.players() + " players ("
                     + String.format(Locale.ROOT, "%.1f", entry.flagsPerPlayer()) + "/player)"));
+        }
+        deliver(sender, lines);
+    }
+
+    /** {@code /ac metrics <check>}: false-positive view of one check. */
+    private void metricsDetail(CommandSender sender, CheckMetrics counters, String name) {
+        CheckDescriptor descriptor = checks.find(name).orElse(null);
+        if (descriptor == null) {
+            sender.sendMessage(messages.render("unknown-check", "check", name));
+            return;
+        }
+        CheckMetrics.Detail detail = counters.detail(checks.slotOf(descriptor), descriptor.id());
+        List<Component> lines = new ArrayList<>();
+        lines.add(Component.text("VA+ metrics - " + descriptor.displayName()
+                + (descriptor.experimental() ? " (experimental)" : "")));
+        if (detail == null || detail.flags() == 0) {
+            lines.add(Component.text("No violations recorded yet."));
+            deliver(sender, lines);
+            return;
+        }
+        lines.add(Component.text(detail.flags() + " flags (" + detail.shadowFlags() + " in shadow mode) from "
+                + detail.players() + " players"));
+        lines.add(Component.text("Players with 1 flag: " + detail.singleFlagPlayers() + " ("
+                + String.format(Locale.ROOT, "%.0f%%", detail.singleFlagShare() * 100.0)
+                + "), with " + CheckMetrics.HEAVY_FLAGS + "+ flags: " + detail.heavyPlayers()));
+        lines.add(Component.text(detail.singleFlagShare() >= 0.6 && detail.players() >= 5
+                ? "Mostly single flags from many players: likely false positives, consider tuning."
+                : "Flags concentrate on few players: consistent with real detections."));
+        for (Map.Entry<UUID, Long> entry : detail.top()) {
+            PlayerData online = players.get(entry.getKey());
+            String who = online != null ? online.name() : entry.getKey().toString();
+            lines.add(Component.text("  " + who + ": " + entry.getValue() + " flags"));
         }
         deliver(sender, lines);
     }
@@ -378,7 +416,13 @@ public final class AcCommand implements CommandExecutor, TabCompleter {
                         options.add(descriptor.id());
                     }
                 }
-                case "profile", "metrics" -> options.add("reset");
+                case "profile" -> options.add("reset");
+                case "metrics" -> {
+                    options.add("reset");
+                    for (CheckDescriptor descriptor : checks.descriptors()) {
+                        options.add(descriptor.id());
+                    }
+                }
                 default -> {
                 }
             }
@@ -424,6 +468,16 @@ public final class AcCommand implements CommandExecutor, TabCompleter {
                 }
             });
         }
+    }
+
+    /** Registered client channels for /ac info (at most 20, the rest counted). */
+    private static String channelList(List<String> channels) {
+        if (channels.isEmpty()) {
+            return "-";
+        }
+        int shown = Math.min(20, channels.size());
+        String list = String.join(", ", channels.subList(0, shown));
+        return shown < channels.size() ? list + " (+" + (channels.size() - shown) + ")" : list;
     }
 
     private static String formatPing(long millis) {

@@ -11,8 +11,8 @@ import java.util.Map;
  *
  * <p>Values are the {@code EntityType.Builder#dimensions} of the vanilla 1.21 registry (read from
  * the client source, UNCONFIRMED against 26.x). Only entities that a hacked client realistically
- * attacks are listed: mobs, animals, golems, end crystals and armor stands. Everything else
- * (items, projectiles, minecarts, ...) is not tracked, so it never produces a combat verdict.
+ * attacks or mounts are listed: mobs, animals, golems, end crystals, armor stands, boats and minecarts. Everything else
+ * (items, projectiles, item frames, ...) is not tracked, so it never produces a combat verdict.
  *
  * <p>Size-variable entities (slimes, magma cubes, phantoms) and the multipart ender dragon are left
  * out on purpose: an unknown box must not be judged. Baby variants and the {@code scale} attribute
@@ -48,7 +48,7 @@ public final class EntityDimensions {
         put(0.4, 0.8, "vex");
         put(0.35, 0.6, "allay");
         put(1.95, 2.2, "ravager");
-        put(4.0, 4.0, "ghast");
+        put(4.0, 4.0, "ghast", "happy_ghast");
         put(0.85, 0.85, "guardian");
         put(1.9975, 1.9975, "elder_guardian");
         put(1.0, 1.0, "shulker");
@@ -87,6 +87,14 @@ public final class EntityDimensions {
         // attackable non-living entities that combat cheats target
         put(2.0, 2.0, "end_crystal");
         put(0.5, 1.975, "armor_stand");
+        // vehicles: mounted by right-click (interactreach), so a vehicle-reach module is judgeable
+        for (String wood : new String[]{"oak", "spruce", "birch", "jungle", "acacia", "cherry", "dark_oak",
+                "pale_oak", "mangrove"}) {
+            put(1.375, 0.5625, wood + "_boat", wood + "_chest_boat");
+        }
+        put(1.375, 0.5625, "boat", "chest_boat", "bamboo_raft", "bamboo_chest_raft");
+        put(0.98, 0.7, "minecart", "chest_minecart", "furnace_minecart", "hopper_minecart", "tnt_minecart",
+                "spawner_minecart", "command_block_minecart");
     }
 
     private EntityDimensions() {

@@ -136,7 +136,7 @@ public final class OreObfuscation {
     }
 
     /** Byte-for-byte copy of one section, including the block/fluid counters and the biome palette. */
-    private static Chunk_v1_18 copyOf(Chunk_v1_18 source, ClientVersion version) {
+    static Chunk_v1_18 copyOf(Chunk_v1_18 source, ClientVersion version) {
         Chunk_v1_18 copy = new Chunk_v1_18(version, source.getBlockCount(), source.getFluidCount(),
                 DataPalette.createForChunk(), source.getBiomeData());
         DataPalette target = copy.getChunkData();
@@ -155,10 +155,14 @@ public final class OreObfuscation {
      * with the constructor variant that matches what the read path populated, so no metadata is lost.
      */
     private static Column withSections(Column original, BaseChunk[] sections) {
+        return withSections(original, sections, original.getTileEntities());
+    }
+
+    /** Same, with a replaced tile entity list. */
+    static Column withSections(Column original, BaseChunk[] sections, TileEntity[] tiles) {
         int x = original.getX();
         int z = original.getZ();
         boolean full = original.isFullChunk();
-        TileEntity[] tiles = original.getTileEntities();
         Map<HeightmapType, long[]> heightmaps = original.getHeightmaps();
         if (heightmaps != null) {
             return new Column(x, z, full, sections, tiles, heightmaps);

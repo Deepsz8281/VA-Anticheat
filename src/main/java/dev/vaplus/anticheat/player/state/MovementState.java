@@ -32,6 +32,8 @@ public final class MovementState {
     private boolean setbackRequested;
 
     private volatile int worldEpoch;
+    /** Server name of the world the client is in (join/respawn packet); {@code null} = unknown. */
+    private String worldName;
 
     public void applyPosition(double x, double y, double z) {
         this.lastX = this.x;
@@ -189,6 +191,14 @@ public final class MovementState {
 
     public boolean setbackRequested() {
         return setbackRequested;
+    }
+
+    public String worldName() {
+        return worldName;
+    }
+
+    public void worldName(String worldName) {
+        this.worldName = worldName;
     }
 
     public int worldEpoch() {

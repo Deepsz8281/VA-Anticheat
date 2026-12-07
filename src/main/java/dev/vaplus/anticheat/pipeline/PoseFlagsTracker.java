@@ -6,6 +6,7 @@ import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityMetadata;
 import dev.vaplus.anticheat.module.ComponentKey;
 import dev.vaplus.anticheat.player.PlayerData;
+import dev.vaplus.anticheat.player.state.ExemptionCause;
 import dev.vaplus.anticheat.player.state.PoseState;
 import dev.vaplus.anticheat.player.state.VelocityState;
 
@@ -24,12 +25,26 @@ import java.util.List;
  * 0x02, sprinting 0x08, swimming 0x10, invisible 0x20, glowing 0x40, fall flying 0x80); the same
  * index is read for other players by {@code NearbyPlayersTracker}. The own entity id comes from
  * {@link VelocityState#selfEntityId()}. Owner thread.
+ *
+ * <p>Riptide: the living-entity flags (index {@link #LIVING_FLAGS_INDEX}, bit {@link #RIPTIDE_BIT} =
+ * auto spin attack) are server-owned, so the {@link ExemptionCause#RIPTIDE} grant cannot be forged by
+ * the client. Flag on: {@link #RIPTIDE_TICKS} at once (the vanilla spin lasts 20 ticks); flag off:
+ * {@link #RIPTIDE_AFTER_TICKS} more once the client acknowledged it (trailing momentum). Known gap:
+ * the client starts the spin about one round trip before the server's flag reaches it, so the first
+ * boosted ticks are only covered by the checks' own guards.
  */
 public final class PoseFlagsTracker implements OutboundTracker, ClientTickListener {
 
     public static final int SHARED_FLAGS_INDEX = 0;
     public static final int SWIMMING_BIT = 0x10;
     public static final int GLIDING_BIT = 0x80;
+    /** Vanilla {@code LivingEntity} flags byte (hand active 0x01, off hand 0x02, auto spin attack 0x04). */
+    public static final int LIVING_FLAGS_INDEX = 8;
+    public static final int RIPTIDE_BIT = 0x04;
+    /** RIPTIDE ticks granted when the spin starts. TUNING (spin 20 ticks + latency). */
+    public static final int RIPTIDE_TICKS = 40;
+    /** RIPTIDE ticks granted after the acknowledged end of the spin (momentum). TUNING. */
+    public static final int RIPTIDE_AFTER_TICKS = 10;
     /** Client ticks an unconfirmed glide request is honoured. TUNING (well above any RTT). */
     public static final int GLIDE_REQUEST_TICKS = 60;
 
@@ -51,6 +66,8 @@ public final class PoseFlagsTracker implements OutboundTracker, ClientTickListen
         for (EntityData<?> data : packet.getEntityMetadata()) {
             if (data.getIndex() == SHARED_FLAGS_INDEX && data.getValue() instanceof Number value) {
                 onFlags(player, event.getTasksAfterSend(), value.intValue());
+            } else if (data.getIndex() == LIVING_FLAGS_INDEX && data.getValue() instanceof Number value) {
+                onLivingFlags(player, event.getTasksAfterSend(), value.intValue());
             }
         }
     }
@@ -58,6 +75,23 @@ public final class PoseFlagsTracker implements OutboundTracker, ClientTickListen
     @Override
     public void onClientTick(PlayerData player) {
         player.pose().ageGlideRequest(GLIDE_REQUEST_TICKS);
+    }
+
+    /** Primitive entry point (tests): the living-entity flags byte of the own entity. */
+    void onLivingFlags(PlayerData player, List<Runnable> tasksAfterSend, int flags) {
+        PoseState pose = player.pose();
+        boolean spinning = (flags & RIPTIDE_BIT) != 0;
+        if (spinning) {
+            pose.riptiding(true);
+            player.exemptions().grant(ExemptionCause.RIPTIDE, RIPTIDE_TICKS);
+            return;
+        }
+        if (!pose.riptiding()) {
+            return;
+        }
+        pose.riptiding(false);
+        player.acks().bracket(tasksAfterSend, null,
+                () -> player.exemptions().grant(ExemptionCause.RIPTIDE, RIPTIDE_AFTER_TICKS));
     }
 
     /** Primitive entry point (tests): the shared flags byte of the own entity. */

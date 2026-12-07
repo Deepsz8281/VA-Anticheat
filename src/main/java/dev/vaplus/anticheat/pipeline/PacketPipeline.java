@@ -43,6 +43,7 @@ public final class PacketPipeline extends PacketListenerAbstract {
     private static final class PreJoin {
         volatile byte[] brand;
         volatile boolean chatHidden;
+        final java.util.Set<String> channels = java.util.concurrent.ConcurrentHashMap.newKeySet();
     }
 
     public PacketPipeline(AnticheatContext context, PlayerDataRegistry players, ModuleSetup setup) {
@@ -81,9 +82,16 @@ public final class PacketPipeline extends PacketListenerAbstract {
                 com.github.retrooper.packetevents.wrapper.configuration.client.WrapperConfigClientPluginMessage packet =
                         new com.github.retrooper.packetevents.wrapper.configuration.client
                                 .WrapperConfigClientPluginMessage(event);
-                if (dev.vaplus.anticheat.check.impl.packet.ClientBrandCheck.CHANNEL.equals(packet.getChannelName())
-                        && event.getUser() != null) {
-                    preJoin.computeIfAbsent(event.getUser(), user -> new PreJoin()).brand = packet.getData();
+                if (event.getUser() != null) {
+                    PreJoin data = preJoin.computeIfAbsent(event.getUser(), user -> new PreJoin());
+                    String channel = packet.getChannelName();
+                    if (dev.vaplus.anticheat.check.impl.packet.ClientBrandCheck.CHANNEL.equals(channel)) {
+                        data.brand = packet.getData();
+                    }
+                    if (data.channels.size() < dev.vaplus.anticheat.check.impl.packet.ClientModsCheck.MAX_JUDGED_CHANNELS) {
+                        data.channels.addAll(dev.vaplus.anticheat.check.impl.packet.ClientModsCheck
+                                .channelsOf(channel, packet.getData()));
+                    }
                 }
             } else if (type == PacketType.Configuration.Client.CLIENT_SETTINGS && event.getUser() != null) {
                 preJoin.computeIfAbsent(event.getUser(), user -> new PreJoin()).chatHidden =
@@ -125,6 +133,25 @@ public final class PacketPipeline extends PacketListenerAbstract {
             player.onClientTick();
         } else {
             interactions.handle(player, event, type);
+            if (type == PacketType.Play.Client.INTERACT_ENTITY) {
+                mitigateAttack(player, event);
+            }
+        }
+    }
+
+    /**
+     * Combat mitigation: while the player is mitigated (recent combat violation), attacks still reach
+     * the checks above but are not handed to the server, so they deal no damage.
+     */
+    private void mitigateAttack(PlayerData player, PacketReceiveEvent event) {
+        if (!player.combatMitigated(context.time().nanoTime())) {
+            return;
+        }
+        com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientInteractEntity packet =
+                new com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientInteractEntity(event);
+        if (packet.getAction() == com.github.retrooper.packetevents.wrapper.play.client
+                .WrapperPlayClientInteractEntity.InteractAction.ATTACK) {
+            event.setCancelled(true);
         }
     }
 
@@ -165,6 +192,8 @@ public final class PacketPipeline extends PacketListenerAbstract {
                     player.clientBrandPayload(data.brand);
                 }
                 player.chatHidden(data.chatHidden);
+                player.addClientChannels(data.channels);
+                player.preJoinChannels(java.util.List.copyOf(data.channels));
             }
         }
         try {

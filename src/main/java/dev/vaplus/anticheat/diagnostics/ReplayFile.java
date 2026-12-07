@@ -16,6 +16,57 @@ public final class ReplayFile {
     private ReplayFile() {
     }
 
+    /** An attack line ({@code A}). */
+    public record Attack(long millis, int entityId) {
+    }
+
+    /**
+     * A block line: {@code B} (client interaction; {@code detail} is the face) or {@code W} (server
+     * block change; {@code detail} is the global state id).
+     */
+    public record BlockEvent(char type, long millis, String kind, int x, int y, int z, String detail) {
+    }
+
+    /** Attack lines of a recording, in file order; malformed lines are skipped. */
+    public static List<Attack> attacks(List<String> lines) {
+        List<Attack> attacks = new ArrayList<>();
+        for (String raw : lines) {
+            String[] parts = raw == null ? null : raw.trim().split(",");
+            if (parts == null || parts.length != 3 || !parts[0].equals("A")) {
+                continue;
+            }
+            try {
+                attacks.add(new Attack(Long.parseLong(parts[1]), Integer.parseInt(parts[2])));
+            } catch (NumberFormatException ignored) {
+                // tolerant reader
+            }
+        }
+        return List.copyOf(attacks);
+    }
+
+    /** Block interaction ({@code B}) and server block change ({@code W}) lines, in file order. */
+    public static List<BlockEvent> blockEvents(List<String> lines) {
+        List<BlockEvent> events = new ArrayList<>();
+        for (String raw : lines) {
+            String[] parts = raw == null ? null : raw.trim().split(",");
+            if (parts == null) {
+                continue;
+            }
+            try {
+                if (parts.length == 7 && parts[0].equals("B")) {
+                    events.add(new BlockEvent('B', Long.parseLong(parts[1]), parts[2], Integer.parseInt(parts[3]),
+                            Integer.parseInt(parts[4]), Integer.parseInt(parts[5]), parts[6]));
+                } else if (parts.length == 6 && parts[0].equals("W")) {
+                    events.add(new BlockEvent('W', Long.parseLong(parts[1]), "SET", Integer.parseInt(parts[2]),
+                            Integer.parseInt(parts[3]), Integer.parseInt(parts[4]), parts[5]));
+                }
+            } catch (NumberFormatException ignored) {
+                // tolerant reader
+            }
+        }
+        return List.copyOf(events);
+    }
+
     public static List<ReplayFrame> read(Path path) throws IOException {
         return parse(Files.readAllLines(path, StandardCharsets.UTF_8));
     }

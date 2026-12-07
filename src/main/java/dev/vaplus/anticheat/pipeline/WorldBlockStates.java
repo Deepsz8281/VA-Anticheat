@@ -5,7 +5,9 @@ import com.github.retrooper.packetevents.PacketEventsAPI;
 import com.github.retrooper.packetevents.manager.server.ServerVersion;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
+import com.github.retrooper.packetevents.protocol.world.states.enums.Type;
 import com.github.retrooper.packetevents.protocol.world.states.type.StateValue;
+import dev.vaplus.anticheat.check.impl.world.OpaqueCubes;
 import dev.vaplus.anticheat.world.mirror.BlockKey;
 import dev.vaplus.anticheat.world.mirror.BlockProperties;
 import dev.vaplus.anticheat.world.mirror.BlockSnapshot;
@@ -34,8 +36,9 @@ import java.util.function.Supplier;
  *       {@code StateValue.WATERLOGGED} for waterloggable blocks ({@code isDrag()} would throw for
  *       states without the property, so the map is read instead).</li>
  * </ul>
- * Blocks missing from the {@link VanillaBlocks} table keep their key but get its uncertain FULL
- * fallback, so the engine treats them as complex terrain (skip), never as air. Waterlogged blocks
+ * Blocks missing from the {@link VanillaBlocks} table keep their key; bottom/double slabs, snow
+ * layers and allow-listed full cubes get exact shapes ({@link #stateShape}), everything else the
+ * uncertain FULL fallback, so the engine treats them as complex terrain (skip), never as air. Waterlogged blocks
  * additionally become liquid with {@code UNCONFIRMED_BLOCK_STATE}.
  *
  * <p>Thread safety: one shared instance for all players (netty threads). The cache is a plain
@@ -130,6 +133,9 @@ public final class WorldBlockStates implements BlockStateResolver {
         }
         BlockProperties properties = VanillaBlocks.properties(key);
         Map<StateValue, Object> data = state.getInternalData();
+        if (properties == VanillaBlocks.UNKNOWN_PROPERTIES) {
+            properties = stateShape(key, data, properties);
+        }
         if (VanillaBlocks.BUBBLE_COLUMN.equals(key)) {
             Object drag = data.get(StateValue.DRAG);
             if (Boolean.TRUE.equals(drag)) {
@@ -144,10 +150,45 @@ public final class WorldBlockStates implements BlockStateResolver {
         return new BlockSnapshot(key, properties, true);
     }
 
+    /** Names whose outline is a full cube but whose collision or movement is not plain. */
+    private static final java.util.Set<String> NOT_PLAIN_CUBES = java.util.Set.of(
+            "minecraft:mud", // collision 14/16 high
+            "minecraft:soul_soil"); // Soul Speed boots speed the player up
+
+    /**
+     * Shapes the simulation can model for blocks missing from the metadata table: bottom slabs
+     * (half height), double slabs, snow layers, and blocks whose outline and collision is the full
+     * unit cube in every state ({@link OpaqueCubes#fullCubeName}). Anything else keeps the uncertain
+     * fallback.
+     */
+    static BlockProperties stateShape(BlockKey key, Map<StateValue, Object> data, BlockProperties fallback) {
+        String value = key.value();
+        if (value.startsWith("minecraft:") && value.endsWith("_slab")) {
+            Object type = data.get(StateValue.TYPE);
+            if (type == Type.BOTTOM) {
+                return VanillaBlocks.BOTTOM_SLAB_PROPERTIES;
+            }
+            if (type == Type.DOUBLE) {
+                return VanillaBlocks.DEFAULT_PROPERTIES;
+            }
+            return fallback;
+        }
+        if ("minecraft:snow".equals(value)) {
+            Object layers = data.get(StateValue.LAYERS);
+            BlockProperties snow = layers instanceof Integer count ? VanillaBlocks.snowLayers(count) : null;
+            return snow != null ? snow : fallback;
+        }
+        if (!NOT_PLAIN_CUBES.contains(value) && OpaqueCubes.fullCubeName(key)) {
+            return VanillaBlocks.DEFAULT_PROPERTIES;
+        }
+        return fallback;
+    }
+
     private static BlockProperties waterlogged(BlockProperties base) {
         EnumSet<BlockProperties.Uncertainty> uncertainties = EnumSet.of(BlockProperties.Uncertainty.UNCONFIRMED_BLOCK_STATE);
         uncertainties.addAll(base.uncertainties());
         return new BlockProperties(base.friction(), base.speedFactor(), base.jumpFactor(),
-                BlockProperties.Liquid.WATER, base.climbable(), base.collision(), base.flags(), uncertainties);
+                BlockProperties.Liquid.WATER, base.climbable(), base.collision(), base.flags(), uncertainties,
+                base.collisionHeight());
     }
 }

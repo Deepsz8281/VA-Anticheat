@@ -39,7 +39,9 @@ import java.util.Arrays;
  * Without complete history (first hit on a target, the target appeared inside the window) or on
  * older clients without tick-end packets, the single current position is judged against the fixed
  * {@code max-reach} plus {@code hitbox-tolerance} (the previous behaviour). A lag window above
- * {@value #MAX_LAG_TICKS} ticks, pending attributes, a scaled attacker or unknown positions are not
+ * {@value #MAX_LAG_TICKS} ticks (typically marker answers held back to switch Reach off) is judged
+ * against the target's whole recorded history (30 ticks) plus {@value #HELD_LAG_TOLERANCE}. Pending
+ * attributes, a scaled attacker or unknown positions are not
  * judged at all.
  *
  * <p>Targets come from {@link NearbyPlayers}, which only tracks entities the server sent to this
@@ -54,6 +56,8 @@ public final class ReachCheck extends Check implements CombatCheck, ClientTickCh
     /** Remote entities interpolate over 3 ticks; plus one tick of tick-phase jitter. */
     public static final int DEFAULT_INTERPOLATION_TICKS = 4;
     static final int MAX_LAG_TICKS = 16;
+    /** TUNING: extra blocks when the lag window exceeds the limit and the whole history is used. */
+    static final double HELD_LAG_TOLERANCE = 0.5;
     static final double CREATIVE_RANGE = 6.0;
     static final double CRAWL_EYE_HEIGHT = 0.4;
     static final double SCALE_EPSILON = 1.0e-6;
@@ -243,10 +247,16 @@ public final class ReachCheck extends Check implements CombatCheck, ClientTickCh
 
     private void judgeCompensated(int slot, long at) {
         int lag = lagTicks();
-        if (lag > MAX_LAG_TICKS) {
-            return;
+        // Over the lag limit (often marker answers held back on purpose, which used to switch Reach
+        // off): judge against the whole recorded history with an extra tolerance instead.
+        boolean overLag = lag > MAX_LAG_TICKS;
+        if (overLag) {
+            lag = RING - 2;
         }
         long oldest = at - lag;
+        if (overLag && (targetSince[slot] > oldest || oldest <= 0)) {
+            return;
+        }
         if (targetSince[slot] > oldest || oldest <= 0 || at - oldest >= RING - 1) {
             // No complete history yet (first hit on this target): the previous single-position test.
             judgeCurrent(targetId[slot]);
@@ -293,7 +303,7 @@ public final class ReachCheck extends Check implements CombatCheck, ClientTickCh
             double dz = gap(eyeMinZ, eyeMaxZ, minZ, maxZ);
             best = Math.min(best, Math.sqrt(dx * dx + dy * dy + dz * dz));
         }
-        double limit = interactionRange() + compensatedTolerance;
+        double limit = interactionRange() + compensatedTolerance + (overLag ? HELD_LAG_TOLERANCE : 0.0);
         lastDistance = best;
         lastCompensated = true;
         if (debugging()) {
@@ -301,7 +311,7 @@ public final class ReachCheck extends Check implements CombatCheck, ClientTickCh
                     + " limit=" + CombatOptions.number(limit) + " lag=" + lag + " buffer="
                     + CombatOptions.number(buffer()));
         }
-        verdict(best, limit, "entity=" + targetId[slot] + " lag=" + lag);
+        verdict(best, limit, "entity=" + targetId[slot] + " lag=" + (overLag ? "held" : String.valueOf(lag)));
     }
 
     /** Previous behaviour: the target's current position against the fixed limit. */

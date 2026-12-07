@@ -92,4 +92,26 @@ class ReplayRecorderTest {
         assertEquals(1, lines.size());
         assertTrue(lines.get(0).startsWith("M,0,1.000000,2.000000,3.000000,0.000,0.000,"), lines.get(0));
     }
+
+    @Test
+    @DisplayName("attacks, block interactions and server block changes are recorded next to movement")
+    void attacksAndBlocks(@TempDir Path directory) throws IOException {
+        Path file = directory.resolve("events.txt");
+        PlayerData player = TestContexts.empty().newPlayer();
+        ReplayRecorder recorder = ReplayRecorder.open(file, Logger.getAnonymousLogger());
+        player.movement().applyPosition(0.5, 64.0, 0.5);
+        recorder.record(player, 1_000_000_000L);
+        recorder.recordAttack(42, 1_010_000_000L);
+        recorder.recordBlockInteraction("PLACE", 1, 63, -2, "UP", 1_020_000_000L);
+        recorder.recordBlockChange(1, 64, -2, 9, 1_030_000_000L);
+        recorder.close();
+
+        List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+        assertEquals(1, ReplayFile.parse(lines).size(), "movement frames are unaffected by the new lines");
+        List<ReplayFile.Attack> attacks = ReplayFile.attacks(lines);
+        assertEquals(List.of(new ReplayFile.Attack(10L, 42)), attacks);
+        List<ReplayFile.BlockEvent> blocks = ReplayFile.blockEvents(lines);
+        assertEquals(new ReplayFile.BlockEvent('B', 20L, "PLACE", 1, 63, -2, "UP"), blocks.get(0));
+        assertEquals(new ReplayFile.BlockEvent('W', 30L, "SET", 1, 64, -2, "9"), blocks.get(1));
+    }
 }

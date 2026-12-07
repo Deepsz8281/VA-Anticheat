@@ -74,8 +74,12 @@ class VisibilityCheckConfigTest {
         ConfigSnapshot snapshot = SettingsParser.parse(Configs.bundledConfig());
 
         CheckSettings xray = snapshot.resolve(XrayCheck.DESCRIPTOR);
-        assertEquals(Set.of("valuable-blocks", "only-hidden", "obfuscate", "fake-block", "max-per-chunk"),
-                xray.options().keys());
+        assertEquals(Set.of("valuable-blocks", "only-hidden", "obfuscate", "fake-block", "max-per-chunk",
+                "hide-containers", "container-blocks", "container-max-distance", "container-margin",
+                "container-safe-distance", "container-interval", "container-max-rays", "container-max-per-chunk",
+                "container-fake-block", "container-fake-block-deep"), xray.options().keys());
+        assertEquals(dev.vaplus.anticheat.obfuscation.ContainerHiderSettings.DEFAULT,
+                dev.vaplus.anticheat.obfuscation.ContainerHiderSettings.from(xray.options()));
         assertEquals(12, xray.options().getStringList("valuable-blocks").size());
         assertTrue(xray.options().getStringList("valuable-blocks").contains("diamond_ore"));
         assertTrue(xray.options().getBoolean("only-hidden", false));
@@ -94,7 +98,10 @@ class VisibilityCheckConfigTest {
 
         CheckSettings esp = snapshot.resolve(EspCheck.DESCRIPTOR);
         assertEquals(Set.of("max-distance", "max-miss-distance", "miss-per-block", "min-ticks",
-                "min-target-movement", "interval"), esp.options().keys());
+                "min-target-movement", "interval", "hide-players", "hide-min-distance", "hide-max-distance",
+                "hide-margin", "hide-delay-ticks", "hide-interval", "hide-max-rays"), esp.options().keys());
+        assertEquals(dev.vaplus.anticheat.obfuscation.PlayerHiderSettings.DEFAULT,
+                dev.vaplus.anticheat.obfuscation.PlayerHiderSettings.from(esp.options()));
         assertEquals(EspCheck.DEFAULT_MAX_DISTANCE, esp.options().getDouble("max-distance", -1));
         assertEquals(EspCheck.DEFAULT_MAX_MISS_DISTANCE, esp.options().getDouble("max-miss-distance", -1));
         assertEquals(EspCheck.DEFAULT_MISS_PER_BLOCK, esp.options().getDouble("miss-per-block", -1));

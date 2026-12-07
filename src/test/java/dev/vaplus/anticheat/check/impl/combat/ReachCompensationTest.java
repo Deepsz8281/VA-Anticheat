@@ -132,4 +132,20 @@ class ReachCompensationTest {
         assertFalse(f.reach.lastCompensated());
         assertEquals(0, f.reach.violationCount());
     }
+
+    @Test
+    @DisplayName("bypass: held marker answers (huge lag) no longer switch Reach off: 4.5 reach flags")
+    void heldMarkersStillJudged() {
+        Fixture f = new Fixture(5_000);
+        f.hitStanding(4.5, 8);
+        assertTrue(f.reach.violationCount() >= 1);
+    }
+
+    @Test
+    @DisplayName("huge lag with 3.4 reach (within the held-lag tolerance) never flags")
+    void heldLagTolerance() {
+        Fixture f = new Fixture(5_000);
+        f.hitStanding(3.4, 20);
+        assertEquals(0, f.reach.violationCount());
+    }
 }

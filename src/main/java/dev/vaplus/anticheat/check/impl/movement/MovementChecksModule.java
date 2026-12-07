@@ -65,5 +65,9 @@ public final class MovementChecksModule implements AnticheatModule {
         context.registerCheck(JesusCheck.DESCRIPTOR, player -> new JesusCheck(player, worldKey));
         context.registerCheck(VehicleCheck.DESCRIPTOR, player -> new VehicleCheck(player, worldKey));
         context.registerCheck(ElytraCheck.DESCRIPTOR, player -> new ElytraCheck(player, worldKey, velocityKey));
+        context.registerCheck(NoWebCheck.DESCRIPTOR, player -> new NoWebCheck(player, worldKey, velocityKey));
+        context.registerCheck(EntitySpeedCheck.DESCRIPTOR, EntitySpeedCheck::new);
+        context.registerCheck(SafeWalkCheck.DESCRIPTOR, player -> new SafeWalkCheck(player, worldKey));
+        context.registerCheck(AntiHungerCheck.DESCRIPTOR, player -> new AntiHungerCheck(player, worldKey, velocityKey));
     }
 }

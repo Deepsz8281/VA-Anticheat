@@ -145,6 +145,19 @@ class PacketOrderCheckTest {
     }
 
     @Test
+    @DisplayName("tick-end: the full position re-sync before USE_ITEM is not a post-motion action")
+    void preUseResync() {
+        player.enableTickEndMode();
+        for (int i = 0; i < 3; i++) {
+            check.onMovement(true);
+            check.onUse(false);
+            check.onTickEnd();
+            check.onClientTick();
+        }
+        assertEquals(0, check.violationCount(), harness.alerts.alerts()::toString);
+    }
+
+    @Test
     @DisplayName("chunk-ack: acknowledged between the markers is vanilla; before the batch or without one flags")
     void chunkAck() {
         List<Runnable> tasks = new ArrayList<>();

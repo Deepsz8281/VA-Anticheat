@@ -25,6 +25,8 @@ public final class InteractionProcessor {
                 player.entityAttack().assign(packet.getEntityId(), EntityAttack.Kind.ATTACK, false,
                         0.0, 0.0, 0.0, player.context().time().nanoTime());
                 player.checks().dispatchAttack(player.entityAttack());
+                dev.vaplus.anticheat.diagnostics.ReplayRecorder.active()
+                        .recordAttack(packet.getEntityId(), player.context().time().nanoTime());
             }
             return;
         }
@@ -60,5 +62,10 @@ public final class InteractionProcessor {
             return;
         }
         player.checks().dispatchInteraction(interaction);
+        dev.vaplus.anticheat.diagnostics.ReplayRecorder recorder = dev.vaplus.anticheat.diagnostics.ReplayRecorder.active();
+        if (recorder.enabled() && interaction.kind() != BlockInteraction.Kind.USE_ITEM) {
+            recorder.recordBlockInteraction(interaction.kind().name(), interaction.blockX(), interaction.blockY(),
+                    interaction.blockZ(), interaction.face(), player.context().time().nanoTime());
+        }
     }
 }

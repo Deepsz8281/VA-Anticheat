@@ -91,6 +91,47 @@ class WorldBlockStatesTest {
     }
 
     @Test
+    @DisplayName("slabs: bottom is half high, double is a full cube, top stays uncertain")
+    void slabs() {
+        WorldBlockStates states = WorldBlockStates.forVersion(VERSION);
+        BlockSnapshot bottom = states.resolve(id("minecraft:oak_slab[type=bottom,waterlogged=false]"));
+        assertSame(VanillaBlocks.BOTTOM_SLAB_PROPERTIES, bottom.properties());
+        assertEquals(0.5, bottom.properties().collisionHeight());
+        assertFalse(bottom.uncertain());
+        BlockSnapshot full = states.resolve(id("minecraft:stone_slab[type=double,waterlogged=false]"));
+        assertSame(VanillaBlocks.DEFAULT_PROPERTIES, full.properties());
+        BlockSnapshot top = states.resolve(id("minecraft:oak_slab[type=top,waterlogged=false]"));
+        assertTrue(top.uncertain());
+        BlockSnapshot wet = states.resolve(id("minecraft:oak_slab[type=bottom,waterlogged=true]"));
+        assertEquals(BlockProperties.Liquid.WATER, wet.properties().liquid());
+        assertEquals(0.5, wet.properties().collisionHeight(), "waterlogging keeps the shape height");
+    }
+
+    @Test
+    @DisplayName("snow layers: (layers - 1) / 8 high, one layer has no collision")
+    void snowLayers() {
+        WorldBlockStates states = WorldBlockStates.forVersion(VERSION);
+        BlockSnapshot thin = states.resolve(id("minecraft:snow[layers=1]"));
+        assertEquals(BlockProperties.Collision.EMPTY, thin.properties().collision());
+        assertFalse(thin.uncertain());
+        BlockSnapshot three = states.resolve(id("minecraft:snow[layers=3]"));
+        assertEquals(BlockProperties.Collision.FULL, three.properties().collision());
+        assertEquals(0.25, three.properties().collisionHeight());
+        assertEquals(0.875, states.resolve(id("minecraft:snow[layers=8]")).properties().collisionHeight());
+    }
+
+    @Test
+    @DisplayName("allow-listed full cubes become plain full blocks, mud and soul soil do not")
+    void fullCubes() {
+        WorldBlockStates states = WorldBlockStates.forVersion(VERSION);
+        assertSame(VanillaBlocks.DEFAULT_PROPERTIES, states.resolve(id("minecraft:oak_planks")).properties());
+        assertSame(VanillaBlocks.DEFAULT_PROPERTIES,
+                states.resolve(id("minecraft:oak_log[axis=y]")).properties());
+        assertTrue(states.resolve(id("minecraft:mud")).uncertain());
+        assertTrue(states.resolve(id("minecraft:soul_soil")).uncertain());
+    }
+
+    @Test
     @DisplayName("forServer() takes the mapping version from the PacketEvents server version")
     void serverVersion() {
         // Another test class may have left a different fake API installed; compare with whatever is active.

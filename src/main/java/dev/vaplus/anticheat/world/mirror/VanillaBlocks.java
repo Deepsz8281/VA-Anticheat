@@ -72,7 +72,9 @@ public final class VanillaBlocks {
     /**
      * Farmland and dirt paths are 15/16 high (Wiki: Farmland/Dirt Path "hitbox height 0.9375"),
      * carpets 1/16. These are state-independent, so the height-only {@link BlockKey} model can carry
-     * them; slabs/stairs/fences are state-dependent and therefore stay COMPLEX on purpose.
+     * them. Bottom slabs and snow layers are state-dependent: the state-aware feeder
+     * ({@code WorldBlockStates}) picks {@link #BOTTOM_SLAB_PROPERTIES} / {@link #snowLayers(int)};
+     * top slabs, stairs and fences stay COMPLEX on purpose.
      */
     public static final double FARMLAND_HEIGHT = 0.9375;
     public static final double CARPET_HEIGHT = 0.0625;
@@ -129,6 +131,31 @@ public final class VanillaBlocks {
     public static final BlockProperties SULFUR_GEYSER_PROPERTIES =
             properties(DEFAULT_FRICTION, 1.0, 1.0, NONE, false, FULL,
                     Set.of(SULFUR_GEYSER), Set.of(UNCONFIRMED_SULFUR_GEYSER_IMPULSE));
+
+    /** Bottom slab: full width, half height; state-dependent, chosen by state-aware feeders. */
+    public static final double SLAB_HEIGHT = 0.5;
+    public static final BlockProperties BOTTOM_SLAB_PROPERTIES =
+            properties(DEFAULT_FRICTION, 1.0, 1.0, NONE, false, FULL, Set.of(), Set.of(), SLAB_HEIGHT);
+    /** Snow with one layer has an empty collision shape (vanilla SnowLayerBlock.SHAPES[layers - 1]). */
+    public static final BlockProperties THIN_SNOW_PROPERTIES =
+            properties(DEFAULT_FRICTION, 1.0, 1.0, NONE, false, EMPTY, Set.of(), Set.of());
+    private static final BlockProperties[] SNOW_LAYER_PROPERTIES = new BlockProperties[9];
+
+    static {
+        SNOW_LAYER_PROPERTIES[1] = THIN_SNOW_PROPERTIES;
+        for (int layers = 2; layers <= 8; layers++) {
+            SNOW_LAYER_PROPERTIES[layers] = properties(DEFAULT_FRICTION, 1.0, 1.0, NONE, false, FULL,
+                    Set.of(), Set.of(), (layers - 1) / 8.0);
+        }
+    }
+
+    /**
+     * Collision of a snow block with {@code layers} layers (1-8): {@code (layers - 1) / 8} high, the
+     * first layer has no collision. {@code null} for an invalid layer count.
+     */
+    public static BlockProperties snowLayers(int layers) {
+        return layers >= 1 && layers <= 8 ? SNOW_LAYER_PROPERTIES[layers] : null;
+    }
 
     private static final Map<BlockKey, BlockProperties> TABLE = createTable();
 

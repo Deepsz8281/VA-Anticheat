@@ -65,9 +65,16 @@ public final class SettingsParser {
         int perPlayer = positive(root, "logging.memory-per-player", defaults.logEntriesPerPlayer(), warnings);
         int maxPlayers = positive(root, "logging.memory-max-players", defaults.logMaxPlayers(), warnings);
         boolean blockMovement = root.getBoolean("setback.block-movement", defaults.setbackBlockMovement());
+        boolean mitigation = root.getBoolean("mitigation.combat.enabled", true);
+        long mitigationMillis = nonNegative(root, "mitigation.combat.duration", defaults.combatMitigationMillis(), warnings);
+        double mitigationVl = root.getDouble("mitigation.combat.min-vl", defaults.combatMitigationVl());
+        if (!(mitigationVl > 0.0) || !Double.isFinite(mitigationVl)) {
+            warnings.add("mitigation.combat.min-vl must be a positive number; using " + defaults.combatMitigationVl());
+            mitigationVl = defaults.combatMitigationVl();
+        }
         return new GlobalSettings(enableOnJoin, console, alertInterval, heartbeat, ackTimeout, setbacks,
                 setbackCooldown, profiling, perPlayer, maxPlayers, serverTickMarkers, confirmations, setbackWindow,
-                blockMovement);
+                blockMovement, mitigation ? mitigationMillis : 0L, mitigationVl);
     }
 
     static Map<String, List<ActionThreshold>> parseProfiles(ConfigurationSection section, List<String> warnings) {

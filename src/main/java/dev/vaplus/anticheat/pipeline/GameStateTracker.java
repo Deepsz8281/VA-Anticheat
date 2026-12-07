@@ -42,6 +42,10 @@ import java.util.List;
  * previous behaviour. Not verified (UNCONFIRMED, no fetched source): whether vanilla clients send
  * {@code PLAYER_LOADED} again after every respawn, and whether ViaVersion synthesises it for older
  * clients on a 1.21.4+ server — in both cases the hold expiry is the fallback.
+ *
+ * <p>World change: JOIN records the world name, and a RESPAWN whose world name differs from it
+ * additionally holds {@link ExemptionCause#WORLD_CHANGE} between the two markers (plus a load hold
+ * like RESPAWN) and grants it for {@link #WORLD_CHANGE_TICKS} afterwards. Unknown names never grant it.
  */
 public final class GameStateTracker implements OutboundTracker, InboundTracker {
 
@@ -49,6 +53,8 @@ public final class GameStateTracker implements OutboundTracker, InboundTracker {
     private static final int RESPAWN_TICKS = 20;
     private static final int GAMEMODE_TICKS = 5;
     private static final int ABILITY_TICKS = 5;
+    /** WORLD_CHANGE ticks after the acknowledged respawn into another world. TUNING. */
+    static final int WORLD_CHANGE_TICKS = 40;
 
     private final ComponentKey<TeleportQueue> teleportKey;
     private final boolean awaitPlayerLoaded;
@@ -94,10 +100,12 @@ public final class GameStateTracker implements OutboundTracker, InboundTracker {
     public void onSend(PlayerData player, PacketSendEvent event) {
         PacketTypeCommon type = event.getPacketType();
         if (type == PacketType.Play.Server.JOIN_GAME) {
-            onJoin(player, new WrapperPlayServerJoinGame(event).getGameMode());
+            WrapperPlayServerJoinGame packet = new WrapperPlayServerJoinGame(event);
+            onJoin(player, packet.getGameMode(), packet.getWorldName());
         } else if (type == PacketType.Play.Server.RESPAWN) {
             WrapperPlayServerRespawn packet = new WrapperPlayServerRespawn(event);
-            onRespawn(player, event.getTasksAfterSend(), packet.getGameMode(), packet.getKeptData());
+            onRespawn(player, event.getTasksAfterSend(), packet.getGameMode(), packet.getKeptData(),
+                    packet.getWorldName().orElse(null));
         } else if (type == PacketType.Play.Server.CHANGE_GAME_STATE) {
             onGameState(player, event, new WrapperPlayServerChangeGameState(event));
         } else if (type == PacketType.Play.Server.PLAYER_ABILITIES) {
@@ -121,6 +129,12 @@ public final class GameStateTracker implements OutboundTracker, InboundTracker {
 
     /** Primitive entry point for JOIN_GAME (testable without a PacketEvents event). */
     void onJoin(PlayerData player, GameMode gameMode) {
+        onJoin(player, gameMode, null);
+    }
+
+    /** JOIN_GAME with the world name ({@code null} = unknown). */
+    void onJoin(PlayerData player, GameMode gameMode, String worldName) {
+        player.movement().worldName(worldName);
         // First play packet: there is no previous state to compensate for.
         player.abilities().applyGameMode(gameMode);
         player.movement().advanceWorldEpoch();
@@ -138,7 +152,17 @@ public final class GameStateTracker implements OutboundTracker, InboundTracker {
 
     /** Primitive entry point for RESPAWN (testable without a PacketEvents event). */
     void onRespawn(PlayerData player, List<Runnable> tasksAfterSend, GameMode mode, byte kept) {
+        onRespawn(player, tasksAfterSend, mode, kept, null);
+    }
+
+    /** RESPAWN with the target world name ({@code null} = unknown, never a world change). */
+    void onRespawn(PlayerData player, List<Runnable> tasksAfterSend, GameMode mode, byte kept, String worldName) {
         ExemptionState exemptions = player.exemptions();
+        String previousWorld = player.movement().worldName();
+        boolean worldChange = worldName != null && previousWorld != null && !worldName.equals(previousWorld);
+        if (worldName != null) {
+            player.movement().worldName(worldName);
+        }
         // Setbacks captured for the old world become invalid as soon as the packet leaves.
         player.movement().advanceWorldEpoch();
         if (teleportKey != null) {
@@ -151,6 +175,12 @@ public final class GameStateTracker implements OutboundTracker, InboundTracker {
                     // The client may switch worlds from now on; the old position is meaningless.
                     player.movement().invalidatePosition();
                     exemptions.hold(ExemptionCause.RESPAWN);
+                    if (worldChange) {
+                        exemptions.hold(ExemptionCause.WORLD_CHANGE);
+                        if (awaitPlayerLoaded) {
+                            exemptions.holdUntilLoaded(ExemptionCause.WORLD_CHANGE);
+                        }
+                    }
                     if (awaitPlayerLoaded) {
                         // From here on the client may be loading the new world. A PLAYER_LOADED
                         // received after this point releases it (UNCONFIRMED that clients resend it
@@ -173,6 +203,10 @@ public final class GameStateTracker implements OutboundTracker, InboundTracker {
                     player.checks().resetAll();
                     exemptions.release(ExemptionCause.RESPAWN);
                     exemptions.grant(ExemptionCause.RESPAWN, RESPAWN_TICKS);
+                    if (worldChange) {
+                        exemptions.release(ExemptionCause.WORLD_CHANGE);
+                        exemptions.grant(ExemptionCause.WORLD_CHANGE, WORLD_CHANGE_TICKS);
+                    }
                 });
     }
 

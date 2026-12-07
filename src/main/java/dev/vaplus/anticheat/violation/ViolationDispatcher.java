@@ -73,11 +73,10 @@ public final class ViolationDispatcher {
         GlobalSettings global = context.settings();
         CheckSettings settings = check.settings();
 
-        metrics.record(check.slot(), player.uuid());
-
         // Shadow mode: a check with `log-only: true` in its options, or any check while the
         // performance governor is degraded, reports but never punishes.
         boolean shadow = check.logOnly() || context.governor().shadowOnly();
+        metrics.record(check.slot(), player.uuid(), shadow);
         log.append(new ViolationRecord(
                 player.uuid(),
                 player.name(),
@@ -96,6 +95,14 @@ public final class ViolationDispatcher {
 
         if (shadow) {
             return;
+        }
+
+        // Mitigation: a confirmed combat violation drops the player's next attacks for a moment,
+        // so a hit cheat stops paying off at once instead of only after a punishment.
+        if (global.combatMitigationMillis() > 0
+                && check.descriptor().category() == dev.vaplus.anticheat.check.CheckCategory.COMBAT
+                && after >= global.combatMitigationVl()) {
+            player.mitigateCombat(context.time().nanoTime() + global.combatMitigationMillis() * 1_000_000L);
         }
 
         // Setback confirmation (plan item 9): a single spike no longer rubber-bands a player. The

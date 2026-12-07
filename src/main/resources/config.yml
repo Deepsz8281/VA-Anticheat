@@ -38,6 +38,15 @@ setback:
   # server never applies a move that is being pulled back (Grim SetbackBlocker).
   block-movement: true
 
+mitigation:
+  combat:
+    # Drop the player's attacks for "duration" milliseconds after a combat violation at or above
+    # "min-vl", so a hit cheat stops dealing damage at once. The checks keep judging the dropped
+    # attacks. Checks in shadow mode (log-only) never trigger it.
+    enabled: true
+    duration: 1500
+    min-vl: 2.0
+
 profiling:
   # Measures check cost for /ac profile (adds two clock reads per check call).
   enabled: true
@@ -292,6 +301,38 @@ checks:
       fake-block: stone
       # Safety valve: at most this many blocks are rewritten per chunk (<= 0 disables rewriting).
       max-per-chunk: 512
+      # Prevention (anti-ESP / anti-freecam): containers with a roof above them are sent as a fake
+      # block until the player could see them, so storage ESP, x-ray and freecam find no buried
+      # bases or stashes. Sky-exposed containers are never touched. Within container-safe-distance
+      # (plus speed times latency) everything is real, so movement never runs into a missing block.
+      hide-containers: true
+      # Hidden blocks; an entry also matches ids ending in _<entry> (shulker_box = every colour).
+      container-blocks:
+        - chest
+        - trapped_chest
+        - barrel
+        - ender_chest
+        - shulker_box
+        - spawner
+        - hopper
+        - dropper
+        - dispenser
+      # Beyond this distance containers stay hidden without a sight test (chests are not drawn
+      # beyond 64 blocks anyway).
+      container-max-distance: 64.0
+      # The block box grows by this much before the sight test: shown early.
+      container-margin: 1.0
+      # Always shown this close.
+      container-safe-distance: 6.0
+      # Reveal pass every N client ticks, with at most container-max-rays sight rays per viewer.
+      container-interval: 4
+      container-max-rays: 400
+      # Safety valve per chunk (0 disables hiding).
+      container-max-per-chunk: 256
+      # Shown instead of a container walled in on all six sides (other hidden containers become
+      # air); the deep variant is used below y=0.
+      container-fake-block: stone
+      container-fake-block-deep: deepslate
   freecam:
     enabled: true
     buffer:
@@ -393,6 +434,25 @@ checks:
       min-target-movement: 2.0
       # Evaluate every N client ticks (cost against reaction time).
       interval: 2
+      # Prevention (anti-ESP / anti-freecam): players the viewer cannot see are parked far away on
+      # its client, so ESP, tracers and freecam show nothing where they really are. The sight test
+      # is generous (eye and third-person camera, grown box, unknown blocks count as see-through).
+      # Needs 1.21.2+ server and client; never applies to spectators or to glowing or riding targets.
+      # A riding viewer looks from its vehicle, so riding does not switch hiding off.
+      # Vanilla differences: name tags of hidden players are not drawn through walls, footsteps
+      # beyond hide-min-distance are not heard.
+      hide-players: true
+      # Players closer than this are never hidden.
+      hide-min-distance: 8.0
+      # Players farther than this are not judged and stay visible.
+      hide-max-distance: 64.0
+      # The player's box grows by this much (plus its speed) before the sight test: shown early.
+      hide-margin: 1.5
+      # Client ticks a player must stay out of sight before it is hidden.
+      hide-delay-ticks: 10
+      # Evaluate every N client ticks, with at most hide-max-rays sight rays per viewer.
+      hide-interval: 2
+      hide-max-rays: 600
   # Combat checks judge attacks against entities the server actually sent to this viewer. Targets
   # are player entities; a target the client cannot know about never produces a flag.
   reach:
@@ -667,6 +727,44 @@ checks:
       blocked-brands: ""
       # Empty, malformed or longer than 64 bytes brand payloads.
       check-invalid: true
+  # ClientMods: cheat clients and forbidden mods that announce themselves through their brand or
+  # the plugin channels they register. A vanilla client registers no channels, so it can never match.
+  # Hidden clients (no brand, no channels) are not caught here; the other checks judge their cheats.
+  clientmods:
+    enabled: true
+    vl-decay-per-minute: 1.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: packet
+    options:
+      # "Name = pattern, ..." with brand:<text> (brand contains the text, * = wildcard) and
+      # channel:<channel> (* = wildcard; meteor-client:* = every channel of that mod id).
+      # /ac info <player> lists a player's channels to find new ones.
+      blocked-mods:
+        - "Wurst = brand:wurst, channel:wurst:*"
+        - "Meteor Client = brand:meteor, channel:meteor-client:*, channel:meteor:*"
+        - "LiquidBounce = brand:liquidbounce, channel:liquidbounce:*"
+        - "Aristois = brand:aristois, channel:aristois:*"
+        - "Impact = brand:impact, channel:impact:*"
+        - "Future = brand:future, channel:future:*"
+        - "Inertia = brand:inertia, channel:inertia:*"
+        - "Sigma = brand:sigma, channel:sigma:*"
+        - "RusherHack = brand:rusherhack, channel:rusherhack:*"
+        - "World Downloader = channel:wdl:*, channel:wdl|*"
+        - "Baritone = channel:baritone:*"
+        - "Freecam = channel:freecam:*"
+        - "X-Ray = channel:xray:*"
+      # Kick the player as soon as it has joined (in addition to the punishment profile) when a
+      # blocked channel matched. Channels are namespaced, so a channel match is precise.
+      kick: true
+      # Also kick on a brand match. Off by default: brand patterns match anywhere in the brand (also
+      # across separators), so a launcher or modpack brand can contain a blocked name by accident.
+      # A brand match without this is still flagged and alerted.
+      kick-on-brand: false
+      # MiniMessage; %mod% = the entry's name.
+      kick-message: "<red>Forbidden client modification detected: <yellow>%mod%</yellow><newline><gray>Please remove this mod and reconnect."
+      # Flag (no kick) a brand of exactly "vanilla" with registered mod channels: a faked brand.
+      check-vanilla-spoof: true
   # PacketOrder: packets in an order the vanilla client tick cannot produce (Grim PacketOrderA-P and
   # TransactionOrder). Experimental.
   packetorder:
@@ -851,6 +949,9 @@ checks:
       kb-min-expected: 0.2
       # Explosion knockback (Grim ExplosionHandler) in the distance signal.
       check-explosions: true
+      # Strong knockbacks in a row whose markers were answered around a movement packet (a
+      # transaction-split anti-KB makes every hit unjudgeable that way). 0 = off.
+      max-split-streak: 4
   # Scaffold: placements against a full-cube face the eye cannot see, or whose hit point is not on the
   # clicked face. Only judged when the target is a mirrored full opaque cube. Experimental.
   scaffold:
@@ -1544,3 +1645,314 @@ checks:
       # Uses within window-ticks. >= 5
       max-per-window: 30
       window-ticks: 20
+  # NoWeb: moving through cobwebs or sweet berry bushes faster than the vanilla "stuck" slowdown
+  # allows (movement x0.5 cobweb incl. Weaving, x0.8 berry bush, no momentum). Experimental.
+  noweb:
+    enabled: true
+    buffer:
+      limit: 3.0
+      decay: 0.1
+      max: 8.0
+    vl-decay-per-minute: 6.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: movement
+    options:
+      # Gather live false-positive evidence before allowing punishments.
+      log-only: true
+      # Bound = (movement speed + sprint-jump boost) x stuck factor x margin + tolerance.
+      margin: 1.1
+      tolerance: 0.03
+      check-berries: true
+  # EntitySpeed: a ridden horse, donkey, mule, skeleton or zombie horse faster than its own
+  # movement_speed attribute allows (terminal ground speed = 2.2 x attribute). Experimental.
+  entityspeed:
+    enabled: true
+    buffer:
+      limit: 2.0
+      decay: 0.1
+      max: 6.0
+    vl-decay-per-minute: 6.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: movement
+    options:
+      log-only: true
+      # Vehicle packets averaged; the average may reach terminal x average-margin + jump-allowance.
+      window: 20
+      average-margin: 1.1
+      jump-allowance: 0.3
+      # A single packet may reach (terminal + 0.4 jump impulse) x peak-margin.
+      peak-margin: 1.15
+      # Vehicle packets ignored after mounting and after a server correction.
+      grace-packets: 20
+  # SafeWalk / Eagle (1.21.2+ clients): standing still at a block edge with movement keys pushing
+  # over it but without sneaking (vanilla only stops at edges while sneaking), and sneak taps that
+  # always come at the last possible moment (eagle). Experimental.
+  safewalk:
+    enabled: true
+    buffer:
+      limit: 2.0
+      decay: 0.05
+      max: 6.0
+    vl-decay-per-minute: 6.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: movement
+    options:
+      log-only: true
+      check-safewalk: true
+      # Client ticks held at the edge before a signal.
+      min-ticks: 5
+      # Support left in the walking direction that counts as "at the edge" (blocks).
+      edge-distance: 0.1
+      # Horizontal movement per tick that counts as standing still.
+      still-distance: 0.005
+      check-eagle: true
+      # Longest sneak press (ticks) that counts as a tap.
+      max-tap-ticks: 3
+      # Taps in a row that all left at most eagle-margin blocks of support.
+      eagle-samples: 12
+      eagle-margin: 0.1
+  # AutoTool / AutoWeapon (1.21.2+ clients): a hotbar switch after an attack or dig start in the
+  # same client tick (silent swap back, impossible in vanilla), and hotbar switches that land in the
+  # very tick of the following attack/dig start many times in a row. Experimental.
+  autotool:
+    enabled: true
+    buffer:
+      limit: 2.0
+      decay: 0.1
+      max: 6.0
+    vl-decay-per-minute: 4.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: inventory
+    options:
+      log-only: true
+      check-swap-back: true
+      check-same-tick: true
+      same-tick-samples: 8
+      # Only switch-then-act sequences within this many ticks are samples.
+      max-gap-ticks: 10
+  # Backtrack / combat FakeLag: the ping-marker round trip rises only while the player fights
+  # (median in combat > median outside x ratio + offset). Real lag during fights looks the same,
+  # so keep it log-only until calibrated. Experimental.
+  backtrack:
+    enabled: true
+    buffer:
+      limit: 1.0
+      decay: 0.05
+      max: 4.0
+    vl-decay-per-minute: 3.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: combat
+    options:
+      log-only: true
+      # Ticks after an attack during which round trips count as "combat".
+      combat-ticks: 40
+      # Round-trip samples kept per state, and samples needed in each before judging.
+      window: 40
+      min-samples: 15
+      ratio: 2.0
+      offset-millis: 100
+      # Samples older than this do not count, so a player who fights without pause is not judged
+      # against idle round trips from before the connection changed. 10..3600
+      max-sample-age-seconds: 60
+  # PingSpoof: keep-alive and ping-marker round trips disagree. "keepalive" = keep-alives held
+  # back (fake ping), "transaction" = markers held back (disablers). Experimental.
+  pingspoof:
+    enabled: true
+    buffer:
+      limit: 1.0
+      decay: 0.25
+      max: 4.0
+    vl-decay-per-minute: 2.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: packet
+    options:
+      log-only: true
+      # Difference must exceed max(min-difference-millis, ratio x the smaller round trip).
+      min-difference-millis: 250
+      ratio: 1.0
+      # Keep-alives in a row (vanilla servers send one every 15 seconds).
+      min-samples: 2
+  # AntiAFK: swings or jump presses repeated at exactly equal intervals, or a perfectly constant
+  # spin. Disable it on servers that allow AFK machines. Experimental.
+  antiafk:
+    enabled: true
+    buffer:
+      limit: 1.0
+      decay: 0.05
+      max: 4.0
+    vl-decay-per-minute: 2.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: packet
+    options:
+      log-only: true
+      periodic-samples: 10
+      min-interval-ticks: 20
+      spin-ticks: 200
+  # AutoFish: reeling in bites with inhumanly fast (fast) or fixed-delay (constant) reactions,
+  # counted in client ticks from the acknowledged bite to the reel-in. Experimental.
+  autofish:
+    enabled: true
+    buffer:
+      limit: 1.0
+      decay: 0.05
+      max: 4.0
+    vl-decay-per-minute: 4.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: world
+    options:
+      log-only: true
+      fast-ticks: 1
+      fast-samples: 5
+      constant-samples: 10
+      constant-spread: 1
+
+  # KeepSprint: no x0.6 slowdown after a full-strength sprint hit on a player (1.21.2+ clients).
+  keepsprint:
+    enabled: true
+    buffer:
+      limit: 3.0
+      decay: 0.25
+      max: 8.0
+    vl-decay-per-minute: 3.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: combat
+    options:
+      log-only: true
+      # Blocks above the vanilla bound after the hit.
+      tolerance: 0.03
+      # Only judged when the player moved at least this fast before the hit.
+      min-speed: 0.15
+
+  # NoRotate: the movement answer to a server teleport keeps the old rotation.
+  norotate:
+    enabled: true
+    buffer:
+      limit: 1.0
+      decay: 0.1
+      max: 4.0
+    vl-decay-per-minute: 2.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: packet
+    options:
+      log-only: true
+      # Degrees of yaw/pitch difference tolerated.
+      tolerance: 0.01
+
+  # Tower: pillar blocks placed faster than jumping allows (vanilla needs about 7 ticks per block).
+  tower:
+    enabled: true
+    buffer:
+      limit: 1.0
+      decay: 0.1
+      max: 4.0
+    vl-decay-per-minute: 4.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: world
+    options:
+      log-only: true
+      samples: 5
+      # Average interval of the last samples below which it flags.
+      min-average-ticks: 5.5
+
+  # AutoPot: the pitch snaps to the feet for an item use and snaps back within a few packets.
+  autopot:
+    enabled: true
+    buffer:
+      limit: 2.0
+      decay: 0.1
+      max: 6.0
+    vl-decay-per-minute: 3.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: combat
+    options:
+      log-only: true
+      min-down-pitch: 70.0
+      min-snap-degrees: 40.0
+      return-packets: 3
+      # Silent modules restore the exact pitch; humans land within 1 degree only by chance.
+      return-degrees: 1.0
+
+  # CrystalAura: end crystals broken within max-reaction-ticks of appearing, samples times in a row.
+  crystalaura:
+    enabled: true
+    buffer:
+      limit: 1.0
+      decay: 0.1
+      max: 4.0
+    vl-decay-per-minute: 3.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: combat
+    options:
+      log-only: true
+      max-reaction-ticks: 1
+      samples: 5
+
+  # InteractReach: right-clicking entities (vehicles, villagers, armor stands) beyond the entity
+  # interaction range. Not lag compensated: tolerance covers how far the entity moves meanwhile.
+  interactreach:
+    enabled: true
+    buffer:
+      limit: 2.0
+      decay: 0.1
+      max: 6.0
+    vl-decay-per-minute: 3.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: combat
+    options:
+      log-only: true
+      tolerance: 1.0
+      hitbox-tolerance: 0.1
+
+  # InventoryManager: sorting/cleaning the own inventory in bursts or a machine-even cadence.
+  inventorymanager:
+    enabled: true
+    buffer:
+      limit: 2.0
+      decay: 0.25
+      max: 6.0
+    vl-decay-per-minute: 4.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: inventory
+    options:
+      log-only: true
+      # One tick with many clicks is vanilla (shift-double-click); 5+ for burst-ticks in a row is not.
+      max-clicks-per-tick: 5
+      burst-ticks: 3
+      min-samples: 10
+      max-mean-interval-ticks: 3.0
+      max-stddev-ticks: 0.3
+      max-gap-ticks: 10
+
+  # AntiHunger: running faster than the walking maximum on the ground while the server was never
+  # told about the sprint (no food cost).
+  antihunger:
+    enabled: true
+    buffer:
+      limit: 3.0
+      decay: 0.1
+      max: 8.0
+    vl-decay-per-minute: 6.0
+    alert-vl: 1.0
+    setback-vl: -1.0
+    profile: movement
+    options:
+      log-only: true
+      margin: 1.1
+      tolerance: 0.02
+      # Ground ticks in a row above the bound before a flag.
+      ground-ticks: 10

@@ -194,4 +194,19 @@ class ViolationDispatcherTest {
         assertEquals("bob", f.harness().violationLog.query(other.uuid(), 0, 5).join().get(0).details());
         assertEquals("alex", f.harness().violationLog.query(f.player().uuid(), 0, 5).join().get(0).details());
     }
+
+    @Test
+    @DisplayName("a combat violation at min-vl drops attacks for the mitigation duration")
+    void combatMitigation() {
+        Fixture f = withThresholds();
+        long now = f.harness().time.nanoTime();
+        f.check().flag(1.0, "below min-vl");
+        assertTrue(!f.player().combatMitigated(now), "1.0 is below the default min-vl 2.0");
+        f.check().flag(1.0, "at min-vl");
+        assertTrue(f.player().combatMitigated(f.harness().time.nanoTime()));
+        f.harness().time.advanceMillis(1_499);
+        assertTrue(f.player().combatMitigated(f.harness().time.nanoTime()));
+        f.harness().time.advanceMillis(2);
+        assertTrue(!f.player().combatMitigated(f.harness().time.nanoTime()), "expired after 1500 ms");
+    }
 }

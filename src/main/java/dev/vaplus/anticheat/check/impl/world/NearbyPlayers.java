@@ -30,6 +30,8 @@ public final class NearbyPlayers {
     private final boolean[] playerEntity = new boolean[MAX_TRACKED];
     private final double[] halfWidth = new double[MAX_TRACKED];
     private final double[] baseHeight = new double[MAX_TRACKED];
+    /** Horizontal length of the entity's last position update (its speed per update, lenient for jumps). */
+    private final double[] lastStep = new double[MAX_TRACKED];
     private int size;
 
     public int size() {
@@ -144,6 +146,7 @@ public final class NearbyPlayers {
         playerEntity[index] = isPlayer;
         halfWidth[index] = width * 0.5;
         baseHeight[index] = height;
+        lastStep[index] = 0.0;
         x[index] = positionX;
         y[index] = positionY;
         z[index] = positionZ;
@@ -164,6 +167,7 @@ public final class NearbyPlayers {
         if (index < 0) {
             return;
         }
+        lastStep[index] = Math.hypot(positionX - x[index], positionZ - z[index]);
         x[index] = positionX;
         y[index] = positionY;
         z[index] = positionZ;
@@ -178,6 +182,15 @@ public final class NearbyPlayers {
         x[index] += deltaX;
         y[index] += deltaY;
         z[index] += deltaZ;
+        lastStep[index] = Math.hypot(deltaX, deltaZ);
+    }
+
+    /**
+     * Horizontal distance of the entity's last position update, 0 after a spawn. Entities update
+     * about once per tick while moving, so this approximates its speed in blocks per tick.
+     */
+    public double lastStep(int index) {
+        return lastStep[index];
     }
 
     /** The entity left the viewer's world (destroy packet). */
@@ -202,6 +215,7 @@ public final class NearbyPlayers {
             playerEntity[index] = playerEntity[last];
             halfWidth[index] = halfWidth[last];
             baseHeight[index] = baseHeight[last];
+            lastStep[index] = lastStep[last];
         }
     }
 

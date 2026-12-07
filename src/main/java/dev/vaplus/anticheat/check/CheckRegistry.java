@@ -95,6 +95,18 @@ public final class CheckRegistry {
         return entry != null ? Optional.of(entry.descriptor()) : Optional.empty();
     }
 
+    /** Slot of a registered descriptor's id, or -1. */
+    public int slotOf(CheckDescriptor descriptor) {
+        if (descriptor == null) {
+            return -1;
+        }
+        Entry entry;
+        synchronized (this) {
+            entry = byId.get(descriptor.id().toLowerCase(Locale.ROOT));
+        }
+        return entry != null ? entry.slot() : -1;
+    }
+
     /** Resolves and publishes new settings for every registered check. */
     public synchronized void applySettings(Function<CheckDescriptor, CheckSettings> resolver) {
         requireFrozen();

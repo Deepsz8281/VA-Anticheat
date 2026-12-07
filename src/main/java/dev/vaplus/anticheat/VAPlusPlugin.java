@@ -90,6 +90,8 @@ public final class VAPlusPlugin extends JavaPlugin {
                 new dev.vaplus.anticheat.check.impl.combat.CombatChecksModule(simulation, visibility),
                 new dev.vaplus.anticheat.check.impl.packet.PacketChecksModule(),
                 new dev.vaplus.anticheat.check.impl.inventory.InventoryChecksModule(),
+                // Withholds entity/block packets: after every tracker that reads them.
+                new dev.vaplus.anticheat.obfuscation.AntiEspModule(simulation, visibility),
                 healthIndicator);
     }
 

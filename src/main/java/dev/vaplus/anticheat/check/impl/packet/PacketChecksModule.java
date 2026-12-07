@@ -1,5 +1,8 @@
 package dev.vaplus.anticheat.check.impl.packet;
 
+import dev.vaplus.anticheat.check.impl.inventory.AutoToolCheck;
+import dev.vaplus.anticheat.check.impl.world.AutoFishCheck;
+
 import dev.vaplus.anticheat.check.CheckDescriptor;
 import dev.vaplus.anticheat.module.AnticheatModule;
 import dev.vaplus.anticheat.module.ModuleContext;
@@ -25,13 +28,22 @@ public final class PacketChecksModule implements AnticheatModule {
         context.registerCheck(MultiActionsCheck.DESCRIPTOR, MultiActionsCheck::new);
         context.registerCheck(ChatCheck.DESCRIPTOR, ChatCheck::new);
         context.registerCheck(ClientBrandCheck.DESCRIPTOR, ClientBrandCheck::new);
+        context.registerCheck(ClientModsCheck.DESCRIPTOR, ClientModsCheck::new);
         context.registerCheck(PacketOrderCheck.DESCRIPTOR, PacketOrderCheck::new);
+        context.registerCheck(PingSpoofCheck.DESCRIPTOR, PingSpoofCheck::new);
+        context.registerCheck(BacktrackCheck.DESCRIPTOR, BacktrackCheck::new);
+        context.registerCheck(AntiAfkCheck.DESCRIPTOR, AntiAfkCheck::new);
+        context.registerCheck(AutoToolCheck.DESCRIPTOR, AutoToolCheck::new);
+        context.registerCheck(AutoFishCheck.DESCRIPTOR, AutoFishCheck::new);
+        context.registerCheck(NoRotateCheck.DESCRIPTOR, NoRotateCheck::new);
     }
 
     /** Descriptors in registration order (tests, diagnostics). */
     public static CheckDescriptor[] descriptors() {
         return new CheckDescriptor[]{BadPacketsCheck.DESCRIPTOR, TimerCheck.DESCRIPTOR, CrasherCheck.DESCRIPTOR,
                 PostCheck.DESCRIPTOR, BlinkCheck.DESCRIPTOR, MultiActionsCheck.DESCRIPTOR, ChatCheck.DESCRIPTOR,
-                ClientBrandCheck.DESCRIPTOR, PacketOrderCheck.DESCRIPTOR};
+                ClientBrandCheck.DESCRIPTOR, ClientModsCheck.DESCRIPTOR, PacketOrderCheck.DESCRIPTOR, PingSpoofCheck.DESCRIPTOR,
+                BacktrackCheck.DESCRIPTOR, AntiAfkCheck.DESCRIPTOR, AutoToolCheck.DESCRIPTOR, AutoFishCheck.DESCRIPTOR,
+                NoRotateCheck.DESCRIPTOR};
     }
 }

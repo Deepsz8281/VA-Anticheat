@@ -28,7 +28,10 @@ import java.util.Locale;
  * <ul>
  *   <li>{@code tick-order} (TickTimer / VehicleTimer, 1.21.2+ clients): more than one movement
  *       packet, or more than one vehicle move, inside one client tick. Vanilla sends at most one of
- *       each per tick; the answer to a server teleport or vehicle correction is the only extra one.</li>
+ *       each per tick; the answer to a server teleport, a vehicle correction and the full position
+ *       re-sync right before an item use are the only extra ones. Like {@code blink} and
+ *       {@code post}, the count is judged at the tick end, so the pre-use re-sync can be taken
+ *       back out after the {@code USE_ITEM} arrives.</li>
  *   <li>{@code negative} (NegativeTimer, 1.21.2+ clients): the client clock falls more than
  *       {@code negative-drift-millis} behind the time the client provably reached (its newest marker
  *       answer): it answers pings in real time but ticks slower. Experimental.</li>
@@ -89,6 +92,9 @@ public final class TimerCheck extends Check implements ClientTickCheck, Outbound
     private int movementPacketsThisTick;
     private int vehicleMovesThisTick;
     private boolean teleportAnswerPending;
+    /** The last movement packet carried position and rotation (the pre-use re-sync shape). */
+    private boolean lastMovementFull;
+    private int unconfirmedTeleports;
     private int vehicleCorrections;
     /** Ticks further apart than this are a stall (lag), not withheld marker answers. */
     static final long STALL_GAP_NANOS = 500L * 1_000_000L;
@@ -136,17 +142,28 @@ public final class TimerCheck extends Check implements ClientTickCheck, Outbound
         if (type == PacketType.Play.Client.PLAYER_FLYING || type == PacketType.Play.Client.PLAYER_POSITION
                 || type == PacketType.Play.Client.PLAYER_ROTATION
                 || type == PacketType.Play.Client.PLAYER_POSITION_AND_ROTATION) {
-            onMovementPacket();
+            onMovementPacket(type == PacketType.Play.Client.PLAYER_POSITION_AND_ROTATION);
         } else if (type == PacketType.Play.Client.VEHICLE_MOVE) {
             onVehicleMove();
         } else if (type == PacketType.Play.Client.TELEPORT_CONFIRM) {
             onTeleportConfirm();
+        } else if (type == PacketType.Play.Client.USE_ITEM) {
+            onUseItem();
         }
     }
 
     /** The client confirmed a server teleport; its position+look answer follows at once. */
     void onTeleportConfirm() {
-        teleportAnswerPending = true;
+        // only for a teleport the server really sent: a fake confirm used to buy an extra move
+        if (unconfirmedTeleports > 0) {
+            unconfirmedTeleports--;
+            teleportAnswerPending = true;
+        }
+    }
+
+    /** The server teleported the client; its confirm and position answer follow later. */
+    void onServerTeleport() {
+        unconfirmedTeleports = Math.min(8, unconfirmedTeleports + 1);
     }
 
     /** The server corrected the vehicle; the client answers with an extra vehicle move. */
@@ -156,14 +173,33 @@ public final class TimerCheck extends Check implements ClientTickCheck, Outbound
 
     /** A movement packet (tick-order). */
     void onMovementPacket() {
+        onMovementPacket(false);
+    }
+
+    /**
+     * A movement packet; {@code full} when it carries position and rotation. The count is judged at
+     * the tick end, see {@link #judgeTickOrder()}.
+     */
+    void onMovementPacket(boolean full) {
         if (teleportAnswerPending) {
             // the position+look answering a server teleport is sent while handling that packet
             teleportAnswerPending = false;
             return;
         }
-        if (++movementPacketsThisTick > 1) {
-            tickOrderViolation("movement packets=" + movementPacketsThisTick);
+        movementPacketsThisTick++;
+        lastMovementFull = full;
+    }
+
+    /**
+     * The full position packet right before an item use is vanilla's pre-use re-sync
+     * ({@code MultiPlayerGameMode#useItem}), not a second tick of movement: it is taken back out of
+     * this tick's count so a normal item use on a 1.21.2+ client is not read as a timer.
+     */
+    void onUseItem() {
+        if (lastMovementFull && movementPacketsThisTick > 0) {
+            movementPacketsThisTick--;
         }
+        lastMovementFull = false;
     }
 
     /** A client vehicle move (tick-order, Grim's VehicleTimer). */
@@ -173,13 +209,24 @@ public final class TimerCheck extends Check implements ClientTickCheck, Outbound
             vehicleCorrections--;
             return;
         }
-        if (++vehicleMovesThisTick > 1) {
+        vehicleMovesThisTick++;
+    }
+
+    /** Judges the packets of the tick that just ended (all vanilla allowances already applied). */
+    private void judgeTickOrder() {
+        if (!checkTickOrder || !player.tickEndMode()) {
+            return;
+        }
+        if (movementPacketsThisTick > 1) {
+            tickOrderViolation("movement packets=" + movementPacketsThisTick);
+        }
+        if (vehicleMovesThisTick > 1) {
             tickOrderViolation("vehicle moves=" + vehicleMovesThisTick);
         }
     }
 
     private void tickOrderViolation(String what) {
-        if (!checkTickOrder || !player.tickEndMode() || isExempt()) {
+        if (isExempt()) {
             return;
         }
         // deterministic: no buffer
@@ -191,12 +238,17 @@ public final class TimerCheck extends Check implements ClientTickCheck, Outbound
         clock = 0L;
         unanchoredTicks = 0;
         excessTicks = 0;
+        lastMovementFull = false;
     }
 
     @Override
     public void onPacketSend(PacketSendEvent event) {
         if (event.getPacketType() == PacketType.Play.Server.VEHICLE_MOVE) {
             onServerVehicleCorrection();
+            return;
+        }
+        if (event.getPacketType() == PacketType.Play.Server.PLAYER_POSITION_AND_LOOK) {
+            onServerTeleport();
             return;
         }
         if (event.getPacketType() != PacketType.Play.Server.TICKING_STATE) {
@@ -234,8 +286,10 @@ public final class TimerCheck extends Check implements ClientTickCheck, Outbound
 
     @Override
     public void onClientTick() {
+        judgeTickOrder();
         movementPacketsThisTick = 0;
         vehicleMovesThisTick = 0;
+        lastMovementFull = false;
         long now = player.context().time().nanoTime();
         if (isExempt()) {
             clock = 0L;

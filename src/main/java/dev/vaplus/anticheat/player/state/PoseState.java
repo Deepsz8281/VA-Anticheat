@@ -11,6 +11,7 @@ public final class PoseState {
     private boolean gliding;
     private boolean swimming;
     private boolean glideRequested;
+    private boolean riptiding;
     private long glideRequests;
     private int glideRequestAge;
 
@@ -83,6 +84,7 @@ public final class PoseState {
         gliding = false;
         swimming = false;
         glideRequested = false;
+        riptiding = false;
     }
 
     public void applyInput(boolean forward, boolean backward, boolean left, boolean right,
@@ -112,6 +114,15 @@ public final class PoseState {
 
     public boolean swimming() {
         return swimming;
+    }
+
+    /** Server's riptide spin flag of the own entity (living-entity flags, set when the packet is sent). */
+    public void riptiding(boolean value) {
+        this.riptiding = value;
+    }
+
+    public boolean riptiding() {
+        return riptiding;
     }
 
     public boolean glideRequested() {

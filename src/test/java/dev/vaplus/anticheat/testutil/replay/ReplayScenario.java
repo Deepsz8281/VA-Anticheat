@@ -189,6 +189,15 @@ public final class ReplayScenario {
         return result();
     }
 
+    /** Like {@link #move(double, double, double, boolean)} with the client's horizontal-collision flag set. */
+    public SimulationResult moveColliding(double dx, double dy, double dz, boolean onGround) {
+        x += dx;
+        y += dy;
+        z += dz;
+        processor.process(player, true, x, y, z, true, yaw, pitch, onGround, true);
+        return result();
+    }
+
     /** One position+rotation packet covering one client tick. */
     public SimulationResult move(double dx, double dy, double dz) {
         if (player.tickEndMode()) {

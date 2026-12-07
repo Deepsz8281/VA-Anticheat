@@ -21,11 +21,12 @@ public final class InventoryChecksModule implements AnticheatModule {
         context.registerCheck(InventoryMoveCheck.DESCRIPTOR, InventoryMoveCheck::new);
         context.registerCheck(AutoArmorCheck.DESCRIPTOR, AutoArmorCheck::new);
         context.registerCheck(AutoTotemCheck.DESCRIPTOR, AutoTotemCheck::new);
+        context.registerCheck(InventoryManagerCheck.DESCRIPTOR, InventoryManagerCheck::new);
     }
 
     /** Descriptors in registration order (tests, diagnostics). */
     public static CheckDescriptor[] descriptors() {
         return new CheckDescriptor[]{ChestStealerCheck.DESCRIPTOR, InventoryMoveCheck.DESCRIPTOR,
-                AutoArmorCheck.DESCRIPTOR, AutoTotemCheck.DESCRIPTOR};
+                AutoArmorCheck.DESCRIPTOR, AutoTotemCheck.DESCRIPTOR, InventoryManagerCheck.DESCRIPTOR};
     }
 }

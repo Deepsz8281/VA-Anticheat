@@ -78,6 +78,7 @@ public final class VisibilityChecksModule implements AnticheatModule {
         context.registerCheck(NukerCheck.DESCRIPTOR, NukerCheck::new);
         context.registerCheck(BlockReachCheck.DESCRIPTOR, BlockReachCheck::new);
         context.registerCheck(BreakingCheck.DESCRIPTOR, player -> new BreakingCheck(player, worldKey));
+        context.registerCheck(TowerCheck.DESCRIPTOR, player -> new TowerCheck(player, worldKey));
     }
 
     /** Component of tracked other players (tests, diagnostics). */
@@ -94,6 +95,6 @@ public final class VisibilityChecksModule implements AnticheatModule {
                 FreecamPatternCheck.DESCRIPTOR, FreecamBaitCheck.DESCRIPTOR, EspCheck.DESCRIPTOR, FastPlaceCheck.DESCRIPTOR,
                 ScaffoldCheck.DESCRIPTOR, GhostHandCheck.DESCRIPTOR,
                 FastBreakCheck.DESCRIPTOR, FastUseCheck.DESCRIPTOR, NukerCheck.DESCRIPTOR,
-                BlockReachCheck.DESCRIPTOR, BreakingCheck.DESCRIPTOR};
+                BlockReachCheck.DESCRIPTOR, BreakingCheck.DESCRIPTOR, TowerCheck.DESCRIPTOR};
     }
 }

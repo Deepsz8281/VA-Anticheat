@@ -18,6 +18,14 @@ public interface PacketTransport {
 
     void send(PacketWrapper<?> packet);
 
+    /**
+     * Sends a packet past every packet listener, the anticheat's own trackers included (prevention
+     * packets that must not be mistaken for server state). Test transports simply record it.
+     */
+    default void sendSilently(PacketWrapper<?> packet) {
+        send(packet);
+    }
+
     /** Runs {@code task} on the connection's event loop (the player's owner thread). */
     void runOnOwnerThread(Runnable task);
 

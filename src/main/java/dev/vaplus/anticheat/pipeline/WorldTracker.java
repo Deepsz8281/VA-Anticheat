@@ -145,6 +145,8 @@ public final class WorldTracker implements OutboundTracker {
         WorldMirror.UpdateResult result = world.setState(x, y, z, stateId);
         if (result == WorldMirror.UpdateResult.APPLIED) {
             world.pending().markBlock(x, y, z);
+            dev.vaplus.anticheat.diagnostics.ReplayRecorder.active()
+                    .recordBlockChange(x, y, z, stateId, player.context().time().nanoTime());
             return true;
         }
         // NO_CHUNK / OUT_OF_RANGE: the client ignores it too. DROPPED: the chunk now reads UNKNOWN.

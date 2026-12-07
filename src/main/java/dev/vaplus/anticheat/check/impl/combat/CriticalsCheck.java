@@ -64,6 +64,13 @@ import java.util.Locale;
  * attack lies at most {@code pattern-window} client ticks back, {@code pattern-bonus} is added: (b)
  * recurring micro-hops timed with attacks. Attacks on ground or during real jumps lower the buffer.
  *
+ * <p>(c) <b>Same-tick burst</b> (1.21.2+ clients with tick-end packets): vanilla attacks before it
+ * sends the tick's single movement packet. Packet crits (Meteor Criticals "Packet" +0.0625,
+ * "UpdatedNCP" +0.0000008, "OldNCP" +0.11/+0.1100013579/+0.0000013579, mace smash +1.501) send two
+ * or three airborne position packets, from a ground claim, before the attack of the same tick. One
+ * such packet is already impossible for vanilla, and a sideways offset does not hide it. Such a burst before an attack raises the buffer by {@link #BURST_WEIGHT}; it needs no
+ * simulation, so it also works on slabs, stairs and edges. Teleport answers taint the tick.
+ *
  * <h2>Why legit play does not trigger it</h2>
  * Real jumps (any Jump Boost level, any jump_strength the attribute tracker knows) match the
  * engine's jump candidate; walking off an edge is skipped by the engine; knockback, explosions,
@@ -97,6 +104,14 @@ public final class CriticalsCheck extends Check implements PositionCheck, Combat
     public static final int DEFAULT_PATTERN_WINDOW = 40;
     /** TUNING: extra buffer for a recurring pattern. */
     public static final double DEFAULT_PATTERN_BONUS = 0.5;
+    /**
+     * Same-tick bursts up to this lift are judged: covers packet crits (0.0625, 0.11, 8e-7) and
+     * Meteor's mace smash (1.501 + extra height). Higher bursts belong to the Mace check.
+     */
+    static final double MAX_BURST_LIFT = 2.5;
+    /** A burst is strong evidence: the second one within the buffer decay alerts. */
+    static final double BURST_WEIGHT = 2.0;
+
     /** TUNING: extra height above the first jump tick that must be known air (head room). */
     public static final double HEADROOM_MARGIN = 0.05;
     /** Player bounding box half width; the engine's constant (UNCONFIRMED there as well). */
@@ -137,6 +152,17 @@ public final class CriticalsCheck extends Check implements PositionCheck, Combat
     private double episodeFloor;
     private double episodePeakLift;
     private long episodeStartTick;
+
+    // Same-tick position burst before an attack (Meteor "Packet"/"UpdatedNCP"/"OldNCP"/mace modes).
+    private long burstTick = Long.MIN_VALUE;
+    private int burstPackets;
+    private boolean burstTainted;
+    private boolean burstAirborne;
+    private boolean burstStartGround;
+    private double burstBaseY;
+    private double burstLift;
+    private boolean lastGroundClaim;
+    private int bursts;
 
     private long lastCorrelatedTick = Long.MIN_VALUE;
     private long lastAppliedVelocities;
@@ -186,8 +212,50 @@ public final class CriticalsCheck extends Check implements PositionCheck, Combat
         return fakeEpisode;
     }
 
+    /** Number of same-tick position bursts seen before attacks (diagnostics, tests). */
+    public int bursts() {
+        return bursts;
+    }
+
+    /**
+     * Burst tracking: every position packet of the current client tick. Vanilla sends one movement
+     * packet per tick, after its attacks; packet crits send two or three before the attack.
+     */
+    private void trackBurst(MovementUpdate update) {
+        long tick = player.clientTicks();
+        if (tick != burstTick) {
+            burstTick = tick;
+            burstPackets = 0;
+            burstTainted = false;
+            burstAirborne = true;
+            burstStartGround = lastGroundClaim;
+            burstBaseY = update.fromY();
+            burstLift = 0.0;
+        }
+        burstPackets++;
+        if (update.teleport() || update.firstPosition() || isExempt()) {
+            burstTainted = true;
+        }
+        burstLift = Math.max(burstLift, update.toY() - burstBaseY);
+        if (update.toGround()) {
+            burstAirborne = false;
+        }
+        lastGroundClaim = update.toGround();
+    }
+
+    /** Whether the attack follows a same-tick burst of airborne packets that lift off the floor in place. */
+    private boolean burstBeforeAttack() {
+        // Any airborne position packet of the same tick before the attack is enough: vanilla sends the
+        // tick's movement packet after its attacks. Horizontal motion is not required to be zero (a
+        // cheat could add a tiny sideways offset), and a single lift packet counts as well.
+        return player.tickEndMode() && burstTick == player.clientTicks() && burstPackets >= 1 && !burstTainted
+                && burstAirborne && burstStartGround && burstLift > 0.0 && burstLift <= MAX_BURST_LIFT
+                && !player.abilities().flying() && !player.vehicle().inVehicle() && !player.pose().gliding();
+    }
+
     @Override
     public void onPosition(MovementUpdate update) {
+        trackBurst(update);
         VelocityState velocity = player.component(velocityKey);
         long applied = velocity.appliedByEngine();
         boolean velocityApplied = applied != lastAppliedVelocities;
@@ -246,7 +314,21 @@ public final class CriticalsCheck extends Check implements PositionCheck, Combat
 
     @Override
     public void onAttack(EntityAttack attack) {
-        if (!attack.attacked() || isExempt() || unsupported()) {
+        if (!attack.attacked() || isExempt()) {
+            return;
+        }
+        if (burstBeforeAttack()) {
+            bursts++;
+            burstTainted = true; // one judgement per burst
+            if (debugging()) {
+                debug("same-tick burst packets=" + burstPackets + " lift=" + fmt(burstLift) + " buffer=" + fmt(buffer()));
+            }
+            if (raiseBuffer(BURST_WEIGHT)) {
+                violation("packet-crit burst packets=" + burstPackets + " lift=" + fmt(burstLift));
+            }
+            return;
+        }
+        if (unsupported()) {
             return;
         }
         if (!fakeEpisode || player.movement().onGround()) {

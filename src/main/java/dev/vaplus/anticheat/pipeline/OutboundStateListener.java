@@ -40,6 +40,11 @@ public final class OutboundStateListener extends PacketListenerAbstract {
         try {
             for (OutboundTracker tracker : outbound) {
                 tracker.onSend(player, event);
+                if (event.isCancelled()) {
+                    // A prevention transformer withheld the packet: later trackers must not
+                    // commit state the client never receives.
+                    break;
+                }
             }
         } catch (RuntimeException | LinkageError error) {
             context.errors().report("outbound tracking", player.name(), error);

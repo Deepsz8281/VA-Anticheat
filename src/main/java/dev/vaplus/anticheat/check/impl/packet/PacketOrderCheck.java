@@ -56,7 +56,8 @@ import java.util.ArrayDeque;
  *       after an attack without the entity interaction, entity interaction after a use without one,
  *       block placement after a use without one.</li>
  *   <li>{@code tick-end} (O, 1.21.2+): game actions after the movement packet and before the tick
- *       end (teleport answers, vehicle moves and vehicle sprint toggles excluded).</li>
+ *       end (teleport answers, vehicle moves and vehicle sprint toggles excluded, and the full
+ *       position re-sync vanilla sends right before an item use is not the tick's movement).</li>
  *   <li>{@code chunk-ack} (P): a chunk batch acknowledgement before the client can have read the
  *       batch, after it answered the marker behind the batch, or without a batch.</li>
  *   <li>{@code transactions} (TransactionOrder): marker answers that skip earlier markers.</li>
@@ -125,6 +126,9 @@ public final class PacketOrderCheck extends Check implements PacketCheck, Outbou
     private boolean placedBeforeUse;
     private boolean movedThisTick;
     private boolean teleportAnswer;
+    /** The last movement packet was the full position+rotation shape of the pre-use re-sync. */
+    private boolean lastMovementFull;
+    private boolean flaggedThisTick;
     private boolean joinSeen;
     private long seenSkipped = -1L;
 
@@ -161,6 +165,8 @@ public final class PacketOrderCheck extends Check implements PacketCheck, Outbou
         endTick();
         movedThisTick = false;
         teleportAnswer = false;
+        lastMovementFull = false;
+        flaggedThisTick = false;
         batches.clear();
     }
 
@@ -173,7 +179,7 @@ public final class PacketOrderCheck extends Check implements PacketCheck, Outbou
             return;
         }
         if (WrapperPlayClientPlayerFlying.isFlying(type)) {
-            onMovement();
+            onMovement(type == PacketType.Play.Client.PLAYER_POSITION_AND_ROTATION);
             return;
         }
         if (type == PacketType.Play.Client.CLIENT_TICK_END) {
@@ -187,6 +193,10 @@ public final class PacketOrderCheck extends Check implements PacketCheck, Outbou
         if (type == PacketType.Play.Client.CHUNK_BATCH_ACK) {
             onChunkBatchAck();
             return;
+        }
+        if (type != PacketType.Play.Client.USE_ITEM) {
+            // any other action between the re-sync and a use means it was not the pre-use packet
+            lastMovementFull = false;
         }
         if (type == PacketType.Play.Client.INTERACT_ENTITY) {
             WrapperPlayClientInteractEntity packet = new WrapperPlayClientInteractEntity(event);
@@ -246,11 +256,17 @@ public final class PacketOrderCheck extends Check implements PacketCheck, Outbou
     }
 
     void onMovement() {
+        onMovement(false);
+    }
+
+    /** A movement packet; {@code full} when it carries position and rotation (pre-use re-sync shape). */
+    void onMovement(boolean full) {
         if (teleportAnswer) {
             teleportAnswer = false;
         } else {
             movedThisTick = true;
         }
+        lastMovementFull = full;
         endTick();
     }
 
@@ -332,7 +348,15 @@ public final class PacketOrderCheck extends Check implements PacketCheck, Outbou
 
     /** Block placement ({@code place}) or item use. */
     void onUse(boolean place) {
-        tickEnd(place ? "place" : "use");
+        // The full position packet right before a use is vanilla's pre-use re-sync, not the tick's
+        // movement; using it is therefore not a "post motion" action.
+        boolean preUseResync = !place && lastMovementFull;
+        lastMovementFull = false;
+        if (preUseResync) {
+            movedThisTick = false;
+        } else {
+            tickEnd(place ? "place" : "use");
+        }
         afterPose(place ? "place" : "use");
         if (checkUseOrder) {
             if (has(RELEASE | DIG_FINISH)) {
@@ -567,6 +591,12 @@ public final class PacketOrderCheck extends Check implements PacketCheck, Outbou
             flag("transactions answered " + (skipped - seenSkipped) + " marker(s) out of order");
         }
         seenSkipped = skipped;
+        // Decay on a clean tick: the signals are rare, so without decay a single rare vanilla quirk
+        // would leave the buffer raised forever and the next one would flag.
+        if (!flaggedThisTick) {
+            lowerBuffer();
+        }
+        flaggedThisTick = false;
     }
 
     // ------------------------------------------------------------------ helpers
@@ -597,6 +627,7 @@ public final class PacketOrderCheck extends Check implements PacketCheck, Outbou
         if (raiseBuffer(1.0)) {
             violation(details);
             resetBuffer();
+            flaggedThisTick = true;
         }
     }
 }

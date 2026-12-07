@@ -28,6 +28,12 @@ import dev.vaplus.anticheat.simulation.SimulationResult;
  * lower the buffer) — Speed/Fly judge those movements. Judges only
  * {@link SimulationResult.Status#COMPLETE COMPLETE} results and never computes physics itself.
  *
+ * <p>A single spoofed ground claim per fall is enough to reset vanilla's fall distance, and the buffer
+ * used to decay faster than such a cheat raised it. The check therefore keeps its own fall distance
+ * (downward movement of the current unbroken descent, reset by predicted ground contact): a spoof once the fall is
+ * longer than the safe fall distance cancels fall damage and weighs {@link #DAMAGE_SPOOF_WEIGHT}, enough
+ * to flag at once.
+ *
  * <p>All numeric defaults here are TUNING values (engineering estimates), not vanilla constants.
  */
 public final class NoFallCheck extends Check implements PositionCheck {
@@ -46,7 +52,12 @@ public final class NoFallCheck extends Check implements PositionCheck {
                     ExemptionCause.TELEPORT, ExemptionCause.GAMEMODE_CHANGE, ExemptionCause.ABILITY_CHANGE)
             .build();
 
+    /** Buffer weight of a spoof that cancels fall damage (above the buffer limit on its own). */
+    static final double DAMAGE_SPOOF_WEIGHT = 2.5;
+
     private double maxOffset = DEFAULT_MAX_OFFSET;
+    /** Downward distance since the last predicted ground contact (blocks). */
+    private double fallen;
     private boolean flagMissingGround;
 
     public NoFallCheck(PlayerData player) {
@@ -64,9 +75,16 @@ public final class NoFallCheck extends Check implements PositionCheck {
     @Override
     public void onPosition(MovementUpdate update) {
         SimulationResult result = update.simulation();
-        if (!result.complete() || isExempt()) {
+        if (update.teleport() || isExempt()) {
+            fallen = 0.0;
             return;
         }
+        if (!result.complete()) {
+            return;
+        }
+        double fall = fallen;
+        // only an unbroken descent counts (rising, swimming up or climbing restarts it): no stale sums
+        fallen = result.predictedOnGround() || update.deltaY() > 0.0 ? 0.0 : fallen - update.deltaY();
         if (result.offset() > maxOffset + result.uncertainty()) {
             return;
         }
@@ -85,14 +103,17 @@ public final class NoFallCheck extends Check implements PositionCheck {
             debug(kind + " offset=" + MovementOptions.number(result.offset()) + " buffer="
                     + MovementOptions.number(buffer()));
         }
-        if (raiseBuffer(1.0)) {
+        boolean damaging = claimed && !predicted && fall + Math.max(0.0, -update.deltaY())
+                > player.attributes().safeFallDistance();
+        if (raiseBuffer(damaging ? DAMAGE_SPOOF_WEIGHT : 1.0)) {
             violation(kind
                     + " claimed=" + claimed
                     + " predicted=" + predicted
                     + " dy=" + MovementOptions.number(update.deltaY())
                     + " offset=" + MovementOptions.number(result.offset())
                     + " ticks=" + result.ticksSimulated()
-                    + " uncertainty=" + MovementOptions.number(result.uncertainty()));
+                    + " uncertainty=" + MovementOptions.number(result.uncertainty())
+                    + " fall=" + MovementOptions.number(fall));
         }
     }
 }

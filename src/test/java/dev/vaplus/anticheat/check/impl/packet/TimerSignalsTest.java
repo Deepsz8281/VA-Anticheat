@@ -43,6 +43,7 @@ class TimerSignalsTest {
             check.onMovementPacket();
             tick(50_000);
         }
+        check.onServerTeleport();
         check.onTeleportConfirm();
         check.onMovementPacket();
         check.onMovementPacket();
@@ -50,7 +51,20 @@ class TimerSignalsTest {
         assertEquals(0, check.violationCount());
         check.onMovementPacket();
         check.onMovementPacket();
+        tick(50_000);
         assertTrue(flagged("tick-order movement packets=2"));
+    }
+
+    @Test
+    @DisplayName("the full position re-sync before USE_ITEM is not a second movement packet")
+    void preUseResync() {
+        for (int i = 0; i < 3; i++) {
+            check.onMovementPacket();
+            check.onMovementPacket(true);
+            check.onUseItem();
+            tick(50_000);
+        }
+        assertEquals(0, check.violationCount(), harness.alerts.alerts()::toString);
     }
 
     @Test
@@ -65,6 +79,7 @@ class TimerSignalsTest {
         assertEquals(0, check.violationCount());
         check.onVehicleMove();
         check.onVehicleMove();
+        tick(50_000);
         assertTrue(flagged("tick-order vehicle moves=2"));
     }
 
@@ -100,5 +115,17 @@ class TimerSignalsTest {
             tick(1_000);
         }
         assertTrue(check.violationCount() >= 1, harness.alerts.alerts()::toString);
+    }
+
+    @Test
+    @DisplayName("bypass: a confirm without a server teleport buys no extra movement packet")
+    void fakeTeleportConfirm() {
+        check.onMovementPacket();
+        tick(50_000);
+        check.onTeleportConfirm();
+        check.onMovementPacket();
+        check.onMovementPacket();
+        tick(50_000);
+        assertEquals(1, check.violationCount());
     }
 }

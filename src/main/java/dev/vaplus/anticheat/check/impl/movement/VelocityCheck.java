@@ -55,9 +55,13 @@ import dev.vaplus.anticheat.world.mirror.WorldMirror;
  * window starts with the knockback minus the previous movement against it ({@code check-explosions}).
  * Fewer than {@code kb-ratio} of that bound is a violation. Knockback whose bound is below
  * {@code kb-min-expected} (weak hits, jump resets) is not judged. The window is dropped on
- * horizontal collisions, teleports, liquids, climbable, slowing or unknown blocks, sneaking, own
- * attacks (sprint hits slow the attacker by 0.6), a newer server velocity, vehicles, flight and
- * gliding. All numeric defaults are TUNING values, not vanilla constants.
+ * horizontal collisions (only when a block is really next to the player: the flag is the client's
+ * claim), teleports, liquids, climbable, slowing or unknown blocks, sneaking (only once the knockback
+ * no longer lifts the player: before that vanilla's edge back-off cannot apply), a newer server
+ * velocity, vehicles, flight and gliding. A strong knockback whose markers were answered around a
+ * movement packet cannot be judged; {@code max-split-streak} of those in a row flag
+ * (transaction-split anti-KB). Own attacks are modelled, not dropped: a sprint hit multiplies the motion by 0.6 (at most
+ * once per tick). All numeric defaults are TUNING values, not vanilla constants.
  *
  * <p>Known bypasses: anti-KB only against walls; reducing knockback by less than the margins.
  */
@@ -65,6 +69,8 @@ public final class VelocityCheck extends Check implements PositionCheck, ClientT
 
     /** TUNING: offset (blocks) of the velocity-honouring candidate tolerated on top of the uncertainty. */
     public static final double DEFAULT_THRESHOLD = 0.04;
+    /** Vanilla: {@code Player.attack} multiplies the horizontal motion of a sprint hit by 0.6. */
+    static final double SPRINT_HIT_SLOW = 0.6;
     /** TUNING: velocities with neither horizontal speed nor |vy| above this are not judged. */
     public static final double DEFAULT_MIN_VELOCITY = 0.1;
     /** TUNING: horizontal knockback (blocks/tick) below this does not open a distance window. */
@@ -75,6 +81,8 @@ public final class VelocityCheck extends Check implements PositionCheck, ClientT
     public static final double DEFAULT_KB_RATIO = 0.5;
     /** TUNING: windows whose vanilla lower bound is below this are not judged. */
     public static final double DEFAULT_KB_MIN_EXPECTED = 0.2;
+    /** TUNING: strong knockbacks in a row whose markers were split around a movement (0 = off). */
+    public static final int DEFAULT_MAX_SPLIT_STREAK = 4;
 
     /** Vanilla air drag on horizontal motion. */
     static final double AIR_FRICTION = 0.91;
@@ -133,7 +141,13 @@ public final class VelocityCheck extends Check implements PositionCheck, ClientT
     private int steps;
     private boolean positionThisTick;
     private int distanceFailures;
-    private long attackTick = Long.MIN_VALUE;
+    /** An attack in this client tick: vanilla slows a sprint hit by {@link #SPRINT_HIT_SLOW} once. */
+    private boolean attackSlowPending;
+    /** Vertical motion the window's knockback leaves this tick (vanilla gravity and drag). */
+    private double windowVy;
+    private int splitStreak;
+    private int maxSplitStreak = DEFAULT_MAX_SPLIT_STREAK;
+    private long lastAttackTick = Long.MIN_VALUE;
     private int distanceVerdicts;
 
     public VelocityCheck(PlayerData player) {
@@ -160,6 +174,8 @@ public final class VelocityCheck extends Check implements PositionCheck, ClientT
         double ratio = options.getDouble("kb-ratio", DEFAULT_KB_RATIO);
         kbRatio = ratio > 0.0 && ratio <= 1.0 ? ratio : DEFAULT_KB_RATIO;
         kbMinExpected = MovementOptions.tolerance(options, "kb-min-expected", DEFAULT_KB_MIN_EXPECTED);
+        int streak = options.getInt("max-split-streak", DEFAULT_MAX_SPLIT_STREAK);
+        maxSplitStreak = streak >= 0 && streak <= 100 ? streak : DEFAULT_MAX_SPLIT_STREAK;
     }
 
     @Override
@@ -245,15 +261,19 @@ public final class VelocityCheck extends Check implements PositionCheck, ClientT
             lastSeenId = id;
             windowActive = false;
             boolean explosion = velocity.kind(i) == VelocityState.Kind.ADD;
-            if (id <= maxSplitId || velocity.tainted(i) || (explosion && !checkExplosions)
-                    || (!explosion && velocity.kind(i) != VelocityState.Kind.SET)
-                    || attackTick == player.clientTicks()) {
+            if (velocity.tainted(i) || (explosion && !checkExplosions)
+                    || (!explosion && velocity.kind(i) != VelocityState.Kind.SET)) {
                 continue;
             }
             double horizontal = Math.hypot(velocity.x(i), velocity.z(i));
             if (horizontal < kbMinVelocity) {
                 continue;
             }
+            if (id <= maxSplitId) {
+                onSplit(horizontal);
+                continue;
+            }
+            splitStreak = 0;
             double start = horizontal;
             if (explosion) {
                 // added to the old motion: only movement against the push can shrink it
@@ -274,6 +294,9 @@ public final class VelocityCheck extends Check implements PositionCheck, ClientT
             travelled = 0.0;
             steps = 0;
             positionThisTick = false;
+            windowVy = velocity.y(i);
+            // a hit just before the window opened may already have slowed this knockback
+            attackSlowPending |= lastAttackTick >= player.clientTicks() - 1;
         }
     }
 
@@ -285,7 +308,8 @@ public final class VelocityCheck extends Check implements PositionCheck, ClientT
             return;
         }
         if (update.teleport() || update.firstPosition() || update.elapsedTicks() != 1
-                || update.horizontalCollision() || !windowJudgeable() || !environmentPlain(update)) {
+                || (update.horizontalCollision() && !provablyFree(update))
+                || !windowJudgeable() || !environmentPlain(update)) {
             windowActive = false;
             return;
         }
@@ -296,6 +320,14 @@ public final class VelocityCheck extends Check implements PositionCheck, ClientT
 
     @Override
     public void onClientTick() {
+        try {
+            tickDistance();
+        } finally {
+            attackSlowPending = false;
+        }
+    }
+
+    private void tickDistance() {
         if (!distanceEnabled()) {
             return;
         }
@@ -321,9 +353,35 @@ public final class VelocityCheck extends Check implements PositionCheck, ClientT
 
     @Override
     public void onAttack(EntityAttack attack) {
-        // sprint hits multiply the attacker's motion by 0.6, also in the tick the knockback lands
-        attackTick = player.clientTicks();
-        windowActive = false;
+        // Sprint hits multiply the attacker's motion by 0.6 (once per tick: the hit ends the sprint).
+        // The window models that instead of dropping out: a fake attack packet in the knockback tick
+        // used to switch the distance signal off and let a full anti-KB pass.
+        attackSlowPending = true;
+        lastAttackTick = player.clientTicks();
+    }
+
+    /**
+     * A knockback whose bracket markers were answered on both sides of a movement packet. Vanilla
+     * handles the two markers and the velocity in one go, so this needs packets torn apart by the
+     * network; a client that splits every hit on purpose (transaction-split anti-KB) makes the
+     * knockback unjudgeable each time. {@code max-split-streak} strong hits in a row are a violation.
+     */
+    private void onSplit(double horizontal) {
+        if (maxSplitStreak <= 0 || isExempt()) {
+            return;
+        }
+        if (++splitStreak >= maxSplitStreak) {
+            if (raiseBuffer(2.0)) {
+                violation("split-ack streak=" + splitStreak + " kb=" + MovementOptions.number(horizontal)
+                        + " (knockback markers answered around a movement every time)");
+            }
+            splitStreak = 0;
+        }
+    }
+
+    /** Knockbacks split around a movement in a row (tests, diagnostics). */
+    int splitStreak() {
+        return splitStreak;
     }
 
     /** One tick of the window: adds the travelled distance and the vanilla lower bound. */
@@ -335,6 +393,11 @@ public final class VelocityCheck extends Check implements PositionCheck, ClientT
             windowActive = false;
             return;
         }
+        if (attackSlowPending) {
+            // assumed sprinting (the lower bound only gets smaller)
+            motion *= SPRINT_HIT_SLOW;
+            attackSlowPending = false;
+        }
         double acceleration = ground ? groundAcceleration(blockFriction) : AIR_ACCELERATION;
         double against = inputProjection(acceleration);
         if (jumped) {
@@ -344,6 +407,7 @@ public final class VelocityCheck extends Check implements PositionCheck, ClientT
         expected += moved;
         travelled += along;
         motion = moved * (ground ? blockFriction * AIR_FRICTION : AIR_FRICTION);
+        windowVy = (windowVy - 0.08) * 0.98;
         if (++steps >= kbTicks) {
             windowActive = false;
             verdict();
@@ -422,10 +486,64 @@ public final class VelocityCheck extends Check implements PositionCheck, ClientT
         }
         PoseState pose = player.pose();
         if (player.vehicle().inVehicle() || player.abilities().flying() || pose.gliding() || pose.glideRequested()
-                || pose.swimming() || pose.sneaking() || pose.shift()) {
+                || pose.swimming()) {
+            return false;
+        }
+        if ((pose.sneaking() || pose.shift()) && !sneakHarmless()) {
             return false;
         }
         return !player.attributes().pending() && !player.effects().anyPending();
+    }
+
+    /**
+     * Sneaking only matters through vanilla's edge back-off ({@code maybeBackOffFromEdge}), which
+     * needs a downward or zero vertical motion; the slower sneak acceleration only loosens the bound.
+     * While the knockback still lifts the player and the head has known air above it, the window
+     * keeps running: a sneak toggle in the knockback tick used to switch the signal off.
+     */
+    private boolean sneakHarmless() {
+        if (windowVy <= 0.0) {
+            return false;
+        }
+        WorldMirror world = player.component(worldKey);
+        int x = (int) Math.floor(player.movement().x());
+        int z = (int) Math.floor(player.movement().z());
+        int head = (int) Math.floor(player.movement().y() + 1.0e-6) + 2;
+        return isAir(world.getBlock(x, head, z));
+    }
+
+    /**
+     * The client's horizontal-collision flag is its own claim: an anti-KB client sets it to drop
+     * the window. It is believed only when a non-air (or unknown) block touches the player's box
+     * (0.3 wide, grown by 0.1) at the target position; with only known air around, it is a lie.
+     */
+    private boolean provablyFree(MovementUpdate update) {
+        WorldMirror world = player.component(worldKey);
+        double reach = 0.3 + 0.1;
+        int minX = (int) Math.floor(update.toX() - reach);
+        int maxX = (int) Math.floor(update.toX() + reach);
+        int minZ = (int) Math.floor(update.toZ() - reach);
+        int maxZ = (int) Math.floor(update.toZ() + reach);
+        int minY = (int) Math.floor(update.toY() + 1.0e-6);
+        int maxY = (int) Math.floor(update.toY() + 1.9);
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                for (int y = minY; y <= maxY; y++) {
+                    if (!isAir(world.getBlock(x, y, z))) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean isAir(BlockSnapshot block) {
+        if (!block.known()) {
+            return false;
+        }
+        String key = block.key().value();
+        return key.equals("air") || key.endsWith(":air") || key.endsWith("cave_air") || key.endsWith("void_air");
     }
 
     /** Known, dry, non-slowing blocks at the feet, head and below the target position. */

@@ -41,6 +41,7 @@ public final class CombatChecksModule implements AnticheatModule {
         ComponentKey<NearbyPlayers> tracked = visibility.nearbyKey();
         ComponentKey<WorldMirror> world = simulation.worldMirrorKey();
         context.registerCheck(ReachCheck.DESCRIPTOR, player -> new ReachCheck(player, tracked));
+        context.registerCheck(InteractReachCheck.DESCRIPTOR, player -> new InteractReachCheck(player, tracked));
         context.registerCheck(ThroughWallCheck.DESCRIPTOR, player -> new ThroughWallCheck(player, tracked, world));
         context.registerCheck(KillauraCheck.DESCRIPTOR, player -> new KillauraCheck(player, tracked));
         context.registerCheck(AutoclickerCheck.DESCRIPTOR, AutoclickerCheck::new);
@@ -54,6 +55,10 @@ public final class CombatChecksModule implements AnticheatModule {
         context.registerCheck(BaritoneCheck.DESCRIPTOR, BaritoneCheck::new);
         context.registerCheck(SilentRotationCheck.DESCRIPTOR,
                 player -> new SilentRotationCheck(player, world, simulation.velocityKey()));
+        context.registerCheck(KeepSprintCheck.DESCRIPTOR,
+                player -> new KeepSprintCheck(player, tracked, world, simulation.velocityKey()));
+        context.registerCheck(AutoPotCheck.DESCRIPTOR, AutoPotCheck::new);
+        context.registerCheck(CrystalAuraCheck.DESCRIPTOR, CrystalAuraCheck::new);
     }
 
     /** Descriptors in registration order (tests, diagnostics). */
@@ -61,6 +66,8 @@ public final class CombatChecksModule implements AnticheatModule {
         return new CheckDescriptor[]{ReachCheck.DESCRIPTOR, ThroughWallCheck.DESCRIPTOR,
                 KillauraCheck.DESCRIPTOR, AutoclickerCheck.DESCRIPTOR, TriggerbotCheck.DESCRIPTOR, HitboxCheck.DESCRIPTOR,
                 CriticalsCheck.DESCRIPTOR, MaceCheck.DESCRIPTOR, AimCheck.DESCRIPTOR,
-                SilentRotationCheck.DESCRIPTOR, InteractCheck.DESCRIPTOR, BaritoneCheck.DESCRIPTOR};
+                SilentRotationCheck.DESCRIPTOR, InteractCheck.DESCRIPTOR, BaritoneCheck.DESCRIPTOR,
+                KeepSprintCheck.DESCRIPTOR, AutoPotCheck.DESCRIPTOR, CrystalAuraCheck.DESCRIPTOR,
+                InteractReachCheck.DESCRIPTOR};
     }
 }

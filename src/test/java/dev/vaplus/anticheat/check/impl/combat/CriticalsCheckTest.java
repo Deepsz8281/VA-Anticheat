@@ -132,4 +132,92 @@ class CriticalsCheckTest {
         assertEquals(0, check(low).fakeTakeOffs(), "head room is not free for a full jump: a bonk is legit");
         assertFalse(check(low).fakeEpisodeOpen());
     }
+
+    // ---------------------------------------------------------------- same-tick burst (tick-end clients)
+
+    private static ReplayScenario tickEnd() {
+        ReplayScenario s = ReplayScenario.withModule(CriticalsOnly::new).platform(VanillaBlocks.STONE, 63, 4)
+                .tickEndMode();
+        s.spawn(0.5, 64.0, 0.5, 0f);
+        for (int i = 0; i < 5; i++) {
+            s.player.onClientTick();
+            s.move(0, 0, 0, true);
+        }
+        return s;
+    }
+
+    /** One client tick: the given same-tick crit packets (dy offsets from the floor), attack, regular move. */
+    private static void burstTick(ReplayScenario s, double... lifts) {
+        s.player.onClientTick();
+        double current = 0.0;
+        for (double lift : lifts) {
+            s.move(0, lift - current, 0, false);
+            current = lift;
+        }
+        attack(s);
+        s.move(0, -current, 0, true);
+    }
+
+    @Test
+    @DisplayName("burst: Meteor Packet mode (+0.0625, +0) twice in a row flags")
+    void burstPacketMode() {
+        ReplayScenario s = tickEnd();
+        burstTick(s, 0.0625, 0.0);
+        burstTick(s, 0.0625, 0.0);
+        assertEquals(2, check(s).bursts());
+        assertTrue(check(s).violationCount() >= 1);
+    }
+
+    @Test
+    @DisplayName("burst: UpdatedNCP (+8e-7), OldNCP (+0.11 ...) and mace smash (+1.501) are seen")
+    void burstOtherModes() {
+        ReplayScenario s = tickEnd();
+        burstTick(s, 0.0000008, 0.0);
+        burstTick(s, 0.11, 0.1100013579, 0.0000013579);
+        burstTick(s, 0.0, 1.501, 0.0);
+        assertEquals(3, check(s).bursts());
+        assertTrue(check(s).violationCount() >= 1);
+    }
+
+    @Test
+    @DisplayName("burst legit: attacks before the tick's single movement packet never count")
+    void burstLegit() {
+        ReplayScenario s = tickEnd();
+        for (int i = 0; i < 20; i++) {
+            s.player.onClientTick();
+            attack(s);
+            s.move(0, 0, 0, true);
+        }
+        // a real jump with attacks every tick (vanilla order: attacks, then the tick's movement packet)
+        double vy = 0.42;
+        double height = 0.0;
+        while (height + vy > 0.0) {
+            s.player.onClientTick();
+            attack(s);
+            s.move(0, vy, 0, false);
+            height += vy;
+            vy = (vy - 0.08) * 0.98;
+        }
+        s.player.onClientTick();
+        s.move(0, -height, 0, true);
+        assertEquals(0, check(s).bursts());
+        assertEquals(0, check(s).violationCount());
+    }
+
+    @Test
+    @DisplayName("burst evasion: a sideways offset or a single lift packet is still a burst")
+    void burstMoving() {
+        ReplayScenario s = tickEnd();
+        for (int i = 0; i < 3; i++) {
+            s.player.onClientTick();
+            s.move(0.1, 0.0625, 0, false);
+            s.move(0.1, -0.0625, 0, false);
+            attack(s);
+            s.move(0, 0, 0, true);
+        }
+        assertEquals(3, check(s).bursts());
+        burstTick(s, 0.0625);
+        assertEquals(4, check(s).bursts());
+        assertTrue(check(s).violationCount() >= 1);
+    }
 }

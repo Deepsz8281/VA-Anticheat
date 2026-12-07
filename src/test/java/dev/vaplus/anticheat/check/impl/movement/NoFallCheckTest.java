@@ -109,4 +109,37 @@ class NoFallCheckTest {
         }
         assertEquals(0.0, joined.check(NoFallCheck.class).buffer());
     }
+
+    @Test
+    @DisplayName("bypass: one spoofed ground claim per fall (resets the fall damage) flags at once")
+    void singleSpoofPerFall() {
+        ResultFeeder feeder = new ResultFeeder();
+        NoFallCheck check = feeder.check(NoFallCheck.class);
+        for (int fall = 0; fall < 2; fall++) {
+            for (int i = 0; i < 10; i++) {
+                feeder.complete(0, -0.5, 0, false, 0, -0.5, 0, false, 1, UNC);
+            }
+            feeder.complete(0, -0.5, 0, true, 0, -0.5, 0, false, 1, UNC);
+            for (int i = 0; i < 30; i++) {
+                feeder.complete(0, 0, 0, true, 0, 0, 0, true, 1, UNC);
+            }
+        }
+        assertEquals(2, check.violationCount());
+    }
+
+    @Test
+    @DisplayName("a long legit fall that lands is never flagged; rising restarts the fall")
+    void longFallLegit() {
+        ResultFeeder feeder = new ResultFeeder();
+        for (int i = 0; i < 20; i++) {
+            feeder.complete(0, -0.5, 0, false, 0, -0.5, 0, false, 1, UNC);
+        }
+        feeder.complete(0, -0.5, 0, true, 0, -0.5, 0, true, 1, UNC);
+        for (int i = 0; i < 20; i++) {
+            feeder.complete(0, i % 2 == 0 ? 0.42 : -0.5, 0, false, 0, i % 2 == 0 ? 0.42 : -0.5, 0, false, 1, UNC);
+        }
+        feeder.complete(0, -0.5, 0, true, 0, -0.5, 0, false, 1, UNC);
+        NoFallCheck check = feeder.check(NoFallCheck.class);
+        assertEquals(0, check.violationCount(), "a short descent spoof only raises the buffer by 1");
+    }
 }

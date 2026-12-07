@@ -187,7 +187,7 @@ public final class AttributeTracker implements OutboundTracker {
     }
 
     /** Converts a packet property; {@code null} for names/values the state cannot hold. */
-    static Entry convert(WrapperPlayServerUpdateAttributes.Property property) {
+    public static Entry convert(WrapperPlayServerUpdateAttributes.Property property) {
         String name = canonicalName(property.getKey());
         double base = property.getValue();
         if (name == null || !Double.isFinite(base)) {

@@ -5,7 +5,7 @@ import dev.vaplus.anticheat.check.CheckRegistry;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
@@ -28,40 +28,106 @@ public final class CheckMetrics {
         }
     }
 
+    /**
+     * False-positive view of one check ({@code /ac metrics <check>}). A check whose flags come from
+     * many players with one flag each behaves like noise (typical false positives); a few players
+     * with many flags each look like real cheaters.
+     *
+     * @param shadowFlags       flags recorded while the check (or the engine) was in shadow mode
+     * @param singleFlagPlayers players with exactly one flag
+     * @param heavyPlayers      players with at least {@link #HEAVY_FLAGS} flags
+     * @param top               the players with the most flags, most first (at most {@link #TOP})
+     */
+    public record Detail(String checkId, long flags, long shadowFlags, int players, int singleFlagPlayers,
+                         int heavyPlayers, List<Map.Entry<UUID, Long>> top) {
+        /** Share of flagging players with a single flag (0..1); 0 without players. */
+        public double singleFlagShare() {
+            return players == 0 ? 0.0 : (double) singleFlagPlayers / players;
+        }
+    }
+
+    /** Flags from which a player counts as "heavy" in {@link Detail}. */
+    public static final int HEAVY_FLAGS = 10;
+    /** Players listed in {@link Detail#top()}. */
+    public static final int TOP = 5;
+    /** Distinct players remembered per check: a busy server must not keep every uuid that flagged. */
+    static final int MAX_PLAYERS = 2_000;
+
     private final int slots;
     private final LongAdder[] flags;
-    private final Set<UUID>[] players;
+    private final LongAdder[] shadowFlags;
+    private final Map<UUID, LongAdder>[] players;
 
     @SuppressWarnings("unchecked")
     public CheckMetrics(int slots) {
         this.slots = Math.max(0, slots);
         this.flags = new LongAdder[this.slots];
-        this.players = new Set[this.slots];
+        this.shadowFlags = new LongAdder[this.slots];
+        this.players = new Map[this.slots];
         for (int i = 0; i < this.slots; i++) {
             flags[i] = new LongAdder();
+            shadowFlags[i] = new LongAdder();
         }
     }
 
     /** Records one violation of {@code slot} for {@code player}. Safe from any thread. */
     public void record(int slot, UUID player) {
+        record(slot, player, false);
+    }
+
+    /** Records one violation; {@code shadow} marks a flag that did not punish. Safe from any thread. */
+    public void record(int slot, UUID player, boolean shadow) {
         if (slot < 0 || slot >= slots || player == null) {
             return;
         }
         flags[slot].increment();
-        Set<UUID> set = players[slot];
-        if (set == null) {
+        if (shadow) {
+            shadowFlags[slot].increment();
+        }
+        Map<UUID, LongAdder> map = players[slot];
+        if (map == null) {
             synchronized (this) {
-                set = players[slot];
-                if (set == null) {
-                    set = ConcurrentHashMap.newKeySet();
-                    players[slot] = set;
+                map = players[slot];
+                if (map == null) {
+                    map = new ConcurrentHashMap<>();
+                    players[slot] = map;
                 }
             }
         }
-        // Bounded per check: a busy server must not accumulate every uuid that ever flagged.
-        if (set.size() < 2_000) {
-            set.add(player);
+        LongAdder count = map.get(player);
+        if (count == null) {
+            if (map.size() >= MAX_PLAYERS) {
+                return;
+            }
+            count = map.computeIfAbsent(player, ignored -> new LongAdder());
         }
+        count.increment();
+    }
+
+    /** The false-positive view of one check, or {@code null} for an unknown slot. */
+    public Detail detail(int slot, String checkId) {
+        if (slot < 0 || slot >= slots) {
+            return null;
+        }
+        Map<UUID, LongAdder> map = players[slot];
+        int single = 0;
+        int heavy = 0;
+        List<Map.Entry<UUID, Long>> all = new ArrayList<>();
+        if (map != null) {
+            for (Map.Entry<UUID, LongAdder> entry : map.entrySet()) {
+                long count = entry.getValue().sum();
+                if (count == 1) {
+                    single++;
+                }
+                if (count >= HEAVY_FLAGS) {
+                    heavy++;
+                }
+                all.add(Map.entry(entry.getKey(), count));
+            }
+        }
+        all.sort(Map.Entry.<UUID, Long>comparingByValue().reversed());
+        return new Detail(checkId, flags[slot].sum(), shadowFlags[slot].sum(), all.size(), single, heavy,
+                List.copyOf(all.subList(0, Math.min(TOP, all.size()))));
     }
 
     public long flags(int slot) {
@@ -72,8 +138,8 @@ public final class CheckMetrics {
         if (slot < 0 || slot >= slots) {
             return 0;
         }
-        Set<UUID> set = players[slot];
-        return set == null ? 0 : set.size();
+        Map<UUID, LongAdder> map = players[slot];
+        return map == null ? 0 : map.size();
     }
 
     /** All checks with at least one flag, most flagged first. */
@@ -93,9 +159,10 @@ public final class CheckMetrics {
     public void reset() {
         for (int i = 0; i < slots; i++) {
             flags[i].reset();
-            Set<UUID> set = players[i];
-            if (set != null) {
-                set.clear();
+            shadowFlags[i].reset();
+            Map<UUID, LongAdder> map = players[i];
+            if (map != null) {
+                map.clear();
             }
         }
     }

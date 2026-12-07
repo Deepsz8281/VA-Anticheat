@@ -77,17 +77,34 @@ class PostAndBlinkCheckTest {
                 player.onClientTick();
             }
             // Teleport answer in the same tick as the regular movement: allowed.
+            blink.onServerTeleport();
             blink.onTeleportConfirm();
             blink.onMovement();
             blink.onMovement();
             player.onClientTick();
             assertEquals(0, blink.violationCount());
 
+            // Bypass: fake confirms and a pile of use-item packets buy at most the one item re-sync.
+            for (int i = 0; i < 5; i++) {
+                blink.onTeleportConfirm();
+                blink.onUseItem();
+            }
+            for (int i = 0; i < 4; i++) {
+                blink.onMovement();
+            }
+            player.onClientTick();
+            assertEquals(1, blink.violationCount(), "4 moves, allowance 1: 2 released");
+            for (int i = 0; i < 300; i++) {
+                blink.onMovement();
+                player.onClientTick();
+            }
+            int before = blink.violationCount();
+
             for (int i = 0; i < 6; i++) {
                 blink.onMovement();
             }
             player.onClientTick();
-            assertEquals(1, blink.violationCount(), () -> "alerts: " + harness[0].alerts.alerts());
+            assertEquals(before + 1, blink.violationCount(), () -> "alerts: " + harness[0].alerts.alerts());
         }
 
         @Test

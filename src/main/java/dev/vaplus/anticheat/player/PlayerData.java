@@ -73,6 +73,9 @@ public final class PlayerData {
     private volatile long kickRequestedNanos;
     private volatile byte[] clientBrandPayload;
     private volatile boolean chatHidden;
+    /** Plugin channels the client registered or used (insertion order, bounded). */
+    private final java.util.Set<String> clientChannels =
+            java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<>());
     private boolean tickEndMode;
     private long lastSetbackNanos;
     private boolean setbackIssued;
@@ -229,6 +232,49 @@ public final class PlayerData {
         return brand != null ? brand.replaceAll("\\p{Cntrl}", "") : (payload == null ? "?" : "invalid");
     }
 
+    /** Upper bound of remembered client channels (a client could register thousands). */
+    public static final int MAX_CLIENT_CHANNELS = 256;
+
+    /**
+     * Remembers plugin channels the client registered ({@code minecraft:register}) or sent on.
+     *
+     * @return the channels that were not known before
+     */
+    public java.util.List<String> addClientChannels(java.util.Collection<String> channels) {
+        java.util.List<String> added = new java.util.ArrayList<>();
+        synchronized (clientChannels) {
+            for (String channel : channels) {
+                if (channel == null || channel.isEmpty() || channel.length() > 256
+                        || clientChannels.size() >= MAX_CLIENT_CHANNELS) {
+                    continue;
+                }
+                String clean = channel.replaceAll("\\p{Cntrl}", "");
+                if (clientChannels.add(clean)) {
+                    added.add(clean);
+                }
+            }
+        }
+        return added;
+    }
+
+    private volatile java.util.List<String> preJoinChannels = java.util.List.of();
+
+    /** Every channel of the configuration phase (unbounded by the display cap; judged once at the join). */
+    public java.util.List<String> preJoinChannels() {
+        return preJoinChannels;
+    }
+
+    public void preJoinChannels(java.util.List<String> channels) {
+        this.preJoinChannels = java.util.List.copyOf(channels);
+    }
+
+    /** Snapshot of the remembered client channels. */
+    public java.util.List<String> clientChannels() {
+        synchronized (clientChannels) {
+            return java.util.List.copyOf(clientChannels);
+        }
+    }
+
     /** Whether the client's chat visibility is "hidden". */
     public boolean chatHidden() {
         return chatHidden;
@@ -254,6 +300,20 @@ public final class PlayerData {
 
     public void updateHealthIndicatorBypass(boolean bypass) {
         this.healthIndicatorBypass = bypass;
+    }
+
+    /**
+     * Combat mitigation: attacks are dropped until this time (owner thread). Started by a combat
+     * violation that is not in shadow mode, see {@code mitigation.combat}.
+     */
+    private long combatMitigatedUntilNanos = Long.MIN_VALUE;
+
+    public void mitigateCombat(long untilNanos) {
+        combatMitigatedUntilNanos = Math.max(combatMitigatedUntilNanos, untilNanos);
+    }
+
+    public boolean combatMitigated(long nowNanos) {
+        return nowNanos < combatMitigatedUntilNanos;
     }
 
     public long clientTicks() {

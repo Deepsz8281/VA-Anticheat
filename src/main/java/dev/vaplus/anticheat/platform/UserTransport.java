@@ -33,6 +33,11 @@ public final class UserTransport implements PacketTransport {
     }
 
     @Override
+    public void sendSilently(PacketWrapper<?> packet) {
+        user.sendPacketSilently(packet);
+    }
+
+    @Override
     public void runOnOwnerThread(Runnable task) {
         Object channel = user.getChannel();
         if (channel != null && ChannelHelper.isOpen(channel)) {
