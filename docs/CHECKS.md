@@ -1,6 +1,6 @@
 # Checks
 
-VA+ has 51 checks in five categories. The **id** is the key under `checks:` in `config.yml` and the
+VA+ has 70 checks in five categories. The **id** is the key under `checks:` in `config.yml` and the
 name used by `/ac debug`.
 
 Checks marked *experimental* are heuristic. Their alerts use the `alert-experimental` message, so
@@ -111,7 +111,7 @@ Default profile `inventory`.
 | `inventorymove` | InventoryMove | Moving or turning while a container is open | experimental |
 | `cheststealer` | ChestStealer | Emptying containers inhumanly fast or evenly | experimental |
 | `autoarmor` | AutoArmor | Superhuman armor, totem and offhand handling | experimental |
-| `autototem` | AutoTotem | Repeated rapid totem equips with consistent delays | experimental |
+| `autototem` | AutoTotem | Repeated rapid totem equips with consistent delays | experimental, log-only by default |
 | `autotool` | AutoTool | Hotbar switches timed by attacks or block breaking (AutoTool, AutoWeapon, silent swap) | experimental, 1.21.2+, log-only by default |
 | `inventorymanager` | InventoryManager | Sorting or cleaning the own inventory in bursts or a machine-even cadence | experimental, log-only by default |
 
@@ -119,7 +119,7 @@ Default profile `inventory`.
 
 | Feature | Config | What it does |
 |---|---|---|
-| Anti health indicator | `anti-health-indicator` | Hides health, absorption, equipment details and game modes of others |
+| Anti health indicator | `anti-health-indicator` | Hides health, absorption, armor values, equipment details and game modes of others |
 | Anti xray | `checks.xray.options.obfuscate` | Replaces fully enclosed ores in chunk packets |
 | Anti ESP: players | `checks.esp.options.hide-players` | Parks players the viewer cannot see far away on its client, so ESP, tracers and freecam show nothing (1.21.2+ server and client; a riding viewer looks from its vehicle; never spectators, passengers, glowing or players within `hide-min-distance`) |
 | Anti ESP: containers | `checks.xray.options.hide-containers` | Sends roofed chests, barrels, shulker boxes, ender chests, spawners, hoppers, droppers and dispensers as a fake block until the viewer could see them; always real within `container-safe-distance` |

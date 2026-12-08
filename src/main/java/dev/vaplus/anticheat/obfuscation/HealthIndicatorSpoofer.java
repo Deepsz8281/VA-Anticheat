@@ -1,6 +1,8 @@
 package dev.vaplus.anticheat.obfuscation;
 
 import com.github.retrooper.packetevents.manager.server.ServerVersion;
+import com.github.retrooper.packetevents.protocol.attribute.Attribute;
+import com.github.retrooper.packetevents.protocol.attribute.Attributes;
 import com.github.retrooper.packetevents.protocol.component.ComponentTypes;
 import com.github.retrooper.packetevents.protocol.entity.data.EntityData;
 import com.github.retrooper.packetevents.protocol.entity.type.EntityType;
@@ -8,7 +10,10 @@ import com.github.retrooper.packetevents.protocol.entity.type.EntityTypes;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
+import com.github.retrooper.packetevents.resources.ResourceLocation;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -160,6 +165,54 @@ public final class HealthIndicatorSpoofer {
     private static boolean brokenGlider(ItemStack item) {
         boolean glider = item.getType() == ItemTypes.ELYTRA || item.hasComponent(ComponentTypes.GLIDER);
         return glider && item.getDamageValue() >= item.getMaxDamage() - 1;
+    }
+
+    /**
+     * Rewrites the synced attributes of another living entity: armor and armor toughness are sent
+     * as 0 without modifiers. Vanilla syncs them to every tracking client, but the client only uses
+     * its own armor value (armor bar); the armor others wear stays visible through their equipment.
+     * Max health and every other attribute are kept (mount health bar, iron golem cracks, movement).
+     *
+     * @return a new property list when an entry changed, otherwise {@code null}; the given
+     *         properties are never mutated (they may be shared with other viewers' packets)
+     */
+    public static List<WrapperPlayServerUpdateAttributes.Property> spoofAttributes(
+            List<WrapperPlayServerUpdateAttributes.Property> properties, HealthIndicatorSettings settings) {
+        if (!settings.armor() || properties == null || properties.isEmpty()) {
+            return null;
+        }
+        List<WrapperPlayServerUpdateAttributes.Property> patched = null;
+        for (int i = 0; i < properties.size(); i++) {
+            WrapperPlayServerUpdateAttributes.Property property = properties.get(i);
+            Attribute attribute = property.getAttribute();
+            if (!armorAttribute(attribute)
+                    || (property.getValue() == 0.0 && property.getModifiers().isEmpty())) {
+                continue;
+            }
+            if (patched == null) {
+                patched = new ArrayList<>(properties);
+            }
+            patched.set(i, new WrapperPlayServerUpdateAttributes.Property(attribute, 0.0, new ArrayList<>()));
+        }
+        return patched;
+    }
+
+    /** Armor or armor toughness, under the 1.21.2+ names and the older {@code generic.} ones. */
+    static boolean armorAttribute(Attribute attribute) {
+        if (attribute == null) {
+            return false;
+        }
+        if (attribute == Attributes.ARMOR || attribute == Attributes.ARMOR_TOUGHNESS
+                || attribute == Attributes.GENERIC_ARMOR || attribute == Attributes.GENERIC_ARMOR_TOUGHNESS) {
+            return true;
+        }
+        ResourceLocation name = attribute.getName();
+        if (name == null) {
+            return false;
+        }
+        String key = name.getKey();
+        return key.equals("armor") || key.equals("armor_toughness")
+                || key.equals("generic.armor") || key.equals("generic.armor_toughness");
     }
 
     @SuppressWarnings("unchecked")

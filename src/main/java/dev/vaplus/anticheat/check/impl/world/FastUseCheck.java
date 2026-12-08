@@ -138,7 +138,8 @@ public final class FastUseCheck extends Check implements BlockCheck {
         String signal = null;
         if (streak >= maxStreak) {
             signal = "streak";
-        } else if (count >= maxPerTick) {
+        } else if (count == maxPerTick) {
+            // once per tick: clicks queued during a client stall all land in one tick
             signal = "burst";
         } else if (windowTotal > maxPerWindow) {
             signal = "rate";

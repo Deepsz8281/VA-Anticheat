@@ -307,7 +307,7 @@ class MessageCatalogTest {
                 "tick_mode", "movement", "x", "0", "y", "0", "z", "0", "ground", "true", "exemptions", "-", "channels", "-", "ago", "1s",
                 "page", "1", "enabled", "true", "window", "10", "players", "2", "packets", "5", "packet_avg", "1",
                 "tick_avg", "1", "budget", "100", "avg", "1", "calls", "1", "share", "5.0", "warnings", "0",
-                "warning", "w", "message", "m"};
+                "warning", "w", "message", "m", "client", "Vanilla", "protocol", "769", "route", "direct"};
         for (String key : messages.getKeys(true)) {
             if (messages.isConfigurationSection(key)) {
                 continue;

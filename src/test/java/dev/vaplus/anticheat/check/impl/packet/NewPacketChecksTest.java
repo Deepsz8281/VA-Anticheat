@@ -91,6 +91,38 @@ class NewPacketChecksTest {
         }
 
         @Test
+        @DisplayName("keep-alives held back by a window freeze (no client ticks) do not flag")
+        void windowFreeze() {
+            Fixture f = new Fixture();
+            PingSpoofCheck check = f.check(PingSpoofCheck.class);
+            for (long id = 1; id <= 6; id++) {
+                long sent = id * 20_000L * MS;
+                check.onClientTickAt(sent - 50 * MS);
+                check.onKeepAliveSent(id, sent);
+                // the main thread sits in pollEvents for 2.5 s, then the answer leads the next tick
+                check.onKeepAliveAnswer(id, sent + 2_560 * MS, 60);
+                check.onClientTickAt(sent + 2_570 * MS);
+            }
+            assertEquals(0, check.violationCount());
+        }
+
+        @Test
+        @DisplayName("keep-alives held while the client keeps ticking still flag")
+        void heldWhileTicking() {
+            Fixture f = new Fixture();
+            PingSpoofCheck check = f.check(PingSpoofCheck.class);
+            for (long id = 1; id <= 4; id++) {
+                long sent = id * 20_000L * MS;
+                for (long t = 0; t <= 800; t += 50) {
+                    check.onClientTickAt(sent - 50 * MS + t * MS);
+                }
+                check.onKeepAliveSent(id, sent);
+                check.onKeepAliveAnswer(id, sent + 800 * MS, 50);
+            }
+            assertEquals(1, check.violationCount());
+        }
+
+        @Test
         @DisplayName("a single slow keep-alive among normal ones does not flag")
         void singleSpike() {
             Fixture f = new Fixture();

@@ -91,6 +91,8 @@ class FreecamCheckTest {
         dig(fixture.player(), 0, 64, 3);
         assertEquals(0, fixture.check().violationCount());
         dig(fixture.player(), 0, 64, 3);
+        // the last dig waits for the rotation of the next tick, which still looks away
+        fixture.player().onClientTick();
         assertEquals(1, fixture.check().violationCount());
         String details = fixture.harness().alerts.alerts().get(0).details();
         assertTrue(details.contains("kind=DIG"), details);
@@ -124,14 +126,30 @@ class FreecamCheckTest {
     @DisplayName("placing while looking elsewhere flags after the buffer limit")
     void placeMismatchFlags() {
         Fixture fixture = fixture();
+        lookAt(fixture.player(), EYE, 0.5, 64.5, -3.5); // set previous rotation to north
         lookAt(fixture.player(), EYE, -3.5, 65.0, 0.5); // looking west, placing south
         for (int i = 0; i < 3; i++) {
             place(fixture.player(), 0, 64, 3, 0.5f, 1.0f, 0.5f, false);
         }
+        fixture.player().onClientTick();
         assertEquals(1, fixture.check().violationCount());
         String details = fixture.harness().alerts.alerts().get(0).details();
         assertTrue(details.contains("kind=PLACE"), details);
         assertTrue(details.contains("angle="), details);
+    }
+
+    @Test
+    @DisplayName("a flick and a place in one frame is explained by the rotation sent after the place")
+    void flickPlace() {
+        Fixture fixture = fixture();
+        for (int i = 0; i < 6; i++) {
+            lookAt(fixture.player(), EYE, 0.5, 64.5, -3.5);
+            lookAt(fixture.player(), EYE, -3.5, 65.0, 0.5); // both sent rotations look away
+            place(fixture.player(), 0, 64, 3, 0.5f, 1.0f, 0.5f, false);
+            lookAt(fixture.player(), EYE, 0.5, 65.0, 3.5); // the rotation the crosshair used
+            fixture.player().onClientTick();
+        }
+        assertEquals(0, fixture.check().violationCount());
     }
 
     @Test
@@ -174,8 +192,27 @@ class FreecamCheckTest {
         for (int i = 0; i < 3; i++) {
             dig(fixture.player(), 0, 64, 9);
         }
+        fixture.player().onClientTick();
         assertEquals(1, fixture.check().violationCount());
-        assertTrue(fixture.harness().alerts.alerts().get(0).details().contains("reach="));
+        assertTrue(fixture.harness().alerts.alerts().stream()
+                        .anyMatch(a -> a.check() == fixture.check() && a.details().contains("reach=")),
+                () -> fixture.harness().alerts.alerts().toString());
+    }
+
+    @Test
+    @DisplayName("digging matches the previous rotation (rapid rotation during crystal PvP)")
+    void digMatchesPreviousRotation() {
+        Fixture fixture = fixture();
+        // first tick: look south
+        lookAt(fixture.player(), EYE, 0.5, 64.5, 3.5);
+        // second tick: rotate east, but the dig was initiated with the old (south) rotation
+        lookAt(fixture.player(), EYE, 3.5, 64.5, 0.5);
+        // dig the block to the south — matches the previous rotation, not the current one
+        for (int i = 0; i < 10; i++) {
+            dig(fixture.player(), 0, 64, 3);
+        }
+        assertEquals(0, fixture.check().violationCount(),
+                "should accept dig that matches the previous rotation");
     }
 
     @Test

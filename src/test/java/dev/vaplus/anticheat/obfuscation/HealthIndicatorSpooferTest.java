@@ -9,7 +9,10 @@ import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.enchantment.Enchantment;
 import com.github.retrooper.packetevents.protocol.item.enchantment.type.EnchantmentTypes;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
+import com.github.retrooper.packetevents.protocol.attribute.Attributes;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
+import com.github.retrooper.packetevents.resources.ResourceLocation;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes;
 import dev.vaplus.anticheat.config.SettingsParser;
 import dev.vaplus.anticheat.testutil.Configs;
 import dev.vaplus.anticheat.testutil.FakePacketEvents;
@@ -191,5 +194,52 @@ class HealthIndicatorSpooferTest {
                 "scoreboard-objectives: [' hp ', hp, '', health]\n"), new ArrayList<>());
         assertEquals(List.of("hp", "health"), settings.scoreboardObjectives());
         assertThrows(UnsupportedOperationException.class, () -> settings.scoreboardObjectives().add("other"));
+    }
+
+    private static WrapperPlayServerUpdateAttributes.Property property(
+            com.github.retrooper.packetevents.protocol.attribute.Attribute attribute, double value, boolean modifier) {
+        List<WrapperPlayServerUpdateAttributes.PropertyModifier> modifiers = new ArrayList<>();
+        if (modifier) {
+            modifiers.add(new WrapperPlayServerUpdateAttributes.PropertyModifier(
+                    new ResourceLocation("minecraft", "armor.chestplate"), 8.0,
+                    WrapperPlayServerUpdateAttributes.PropertyModifier.Operation.ADDITION));
+        }
+        return new WrapperPlayServerUpdateAttributes.Property(attribute, value, modifiers);
+    }
+
+    @Test
+    void armorAttributesAreZeroedWithoutTouchingTheOriginal() {
+        var armor = property(Attributes.ARMOR, 0.0, true);
+        var toughness = property(Attributes.ARMOR_TOUGHNESS, 2.0, false);
+        var maxHealth = property(Attributes.MAX_HEALTH, 40.0, false);
+        List<WrapperPlayServerUpdateAttributes.Property> original = List.of(armor, maxHealth, toughness);
+
+        var patched = HealthIndicatorSpoofer.spoofAttributes(original, fixed(20.0f));
+
+        assertEquals(3, patched.size());
+        assertEquals(0.0, patched.get(0).getValue());
+        assertTrue(patched.get(0).getModifiers().isEmpty());
+        assertEquals(0.0, patched.get(0).calcValue());
+        assertTrue(patched.get(1) == maxHealth, "max health is kept as is");
+        assertEquals(0.0, patched.get(2).getValue());
+        // the shared originals are untouched
+        assertEquals(1, armor.getModifiers().size());
+        assertEquals(2.0, toughness.getValue());
+    }
+
+    @Test
+    void attributesWithoutArmorOrAlreadyZeroAreLeftAlone() {
+        var settings = fixed(20.0f);
+        assertEquals(null, HealthIndicatorSpoofer.spoofAttributes(
+                List.of(property(Attributes.MAX_HEALTH, 20.0, false), property(Attributes.ARMOR, 0.0, false)), settings));
+        var off = new HealthIndicatorSettings(true, false, true, 20.0f, false, true, true, true, true, true, true,
+                true, true, true, false, List.of(), false);
+        assertEquals(null, HealthIndicatorSpoofer.spoofAttributes(List.of(property(Attributes.ARMOR, 4.0, true)), off));
+    }
+
+    @Test
+    void armorSwitchIsParsedAndOnByDefault() {
+        assertTrue(HealthIndicatorSettings.defaults().armor());
+        assertFalse(HealthIndicatorSettings.parse(Configs.fromString("armor: false\n"), new ArrayList<>()).armor());
     }
 }

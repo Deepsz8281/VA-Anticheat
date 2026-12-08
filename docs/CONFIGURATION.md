@@ -132,8 +132,8 @@ punishes.
 ## Anti health indicator
 
 Rewrites outgoing packets so cheat clients cannot read information vanilla does not show: health
-bars and target HUDs, exact absorption, armor durability, enchantments, stack sizes and game modes of
-other players. Your own data, the vehicle you ride, wolves, withers and the ender dragon are never
+bars and target HUDs, exact absorption, armor points and toughness, armor durability, enchantments,
+stack sizes and game modes of other players. Your own data, the vehicle you ride, wolves, withers and the ender dragon are never
 changed. Players with `ac.healthindicator.bypass` receive the real data.
 
 ```yaml
@@ -145,6 +145,7 @@ anti-health-indicator:
     spoof-value: 20        # value sent instead of the real health (1-1024)
     randomize: true        # random value between 1 and spoof-value
   absorption: true
+  armor: true             # armor points/toughness of others (worn armor stays visible)
   experience: true
   air-ticks: true
   items:

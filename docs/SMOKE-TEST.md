@@ -19,10 +19,10 @@ Expected at enable:
 
 ```
 [...] [VAPlus] Server platform: Paper (git-Paper-... (MC: 1.21.x))
-[...] [VAPlus] Enabled with 12 checks.
+[...] [VAPlus] Enabled with 70 checks.
 ```
 
-The exact check count depends on the build; it must match the number of configured check sections.
+The count in this line must match the number of configured check sections in `config.yml`.
 
 ## 1. Join and baseline
 
@@ -74,8 +74,11 @@ Then set `log-only: false` again and `/ac reload`.
 
 Start the server with `-Dvaplus.record=plugins/VAPlus/replay/session.txt`, move around for a minute,
 stop the server. The file contains one `M,<ms>,<x>,<y>,<z>,<yaw>,<pitch>,<ground>` line per accepted
-movement packet and is parsed by `ReplayFile` (tests: `ReplayRecorderTest`, `ReplayHarnessTest`).
-Block changes are not part of the format, so replay it against flat, known terrain.
+movement packet, plus `A,<millis>,<entityId>` attack lines, `B,<millis>,<kind>,<x>,<y>,<z>,<face>`
+block interaction lines and `W,<millis>,<x>,<y>,<z>,<stateId>` server block-change lines; all are
+parsed by `ReplayFile` (tests: `ReplayRecorderTest`, `ReplayHarnessTest`). `ReplayHarness` replays the
+`M` lines only; the attack and block lines are recorded for analysis and a future block-aware replay,
+so replay against flat, known terrain.
 
 ## 6. Log check
 

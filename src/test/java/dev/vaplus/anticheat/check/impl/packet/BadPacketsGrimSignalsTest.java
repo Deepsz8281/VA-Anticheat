@@ -171,6 +171,65 @@ class BadPacketsGrimSignalsTest {
     }
 
     @Test
+    @DisplayName("J: a small rotation difference (< tolerance) does not flag")
+    void useRotationTolerance() {
+        player.enableTickEndMode();
+        player.movement().applyRotation(30f, 10f);
+        check.onUseItemRotation(33f, 10f);
+        player.onClientTick();
+        assertEquals(0, flags(), "small angle within tolerance should not flag");
+    }
+
+    @Test
+    @DisplayName("J: multiple USE_ITEMs with different rotations in one tick do not flag if the last matches")
+    void useRotationMultiplePerTick() {
+        player.enableTickEndMode();
+        player.movement().applyRotation(30f, 10f);
+        check.onUseItemRotation(90f, 45f);
+        check.onUseItemRotation(30f, 10f);
+        player.onClientTick();
+        assertEquals(0, flags(), "last USE_ITEM matching the movement should not flag");
+    }
+
+    @Test
+    @DisplayName("J: a rider's use rotation is not compared (the vehicle turns the rider within the tick)")
+    void useRotationRiding() {
+        player.enableTickEndMode();
+        player.vehicle().mount(99);
+        player.movement().applyRotation(30f, 10f);
+        check.onUseItemRotation(60f, 10f);
+        player.onClientTick();
+        assertEquals(0, flags(), details()::toString);
+    }
+
+    @Test
+    @DisplayName("O: an answer to a keep-alive sent before tracking began does not flag")
+    void keepAliveBeforeTracking() {
+        check.onKeepAliveSent(5_000L);
+        check.onKeepAliveReceived(4_000L); // sent before the plugin was enabled
+        assertEquals(0, flags(), details()::toString);
+        check.onKeepAliveReceived(6_000L);
+        assertTrue(flagged("keepalive id=6000"), details()::toString);
+    }
+
+    @Test
+    @DisplayName("pose: shift while sprint-swimming or sprint-flying is vanilla")
+    void sprintShiftWhileSwimmingOrFlying() {
+        player.pose().sprinting(true);
+        player.pose().sneaking(true);
+        player.pose().swimming(true);
+        for (int i = 0; i < 20; i++) {
+            player.onClientTick();
+        }
+        player.pose().swimming(false);
+        player.abilities().applyAbilities(true, true, true, false, 0.05f, 0.1f);
+        for (int i = 0; i < 20; i++) {
+            player.onClientTick();
+        }
+        assertEquals(0, flags(), details()::toString);
+    }
+
+    @Test
     @DisplayName("K: spectating outside spectator mode flags")
     void spectate() {
         player.abilities().applyGameMode(GameMode.SPECTATOR);

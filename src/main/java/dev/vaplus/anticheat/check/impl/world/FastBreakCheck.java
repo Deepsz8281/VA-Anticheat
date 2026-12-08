@@ -9,6 +9,7 @@ import dev.vaplus.anticheat.check.CheckOptions;
 import dev.vaplus.anticheat.check.CheckSettings;
 import dev.vaplus.anticheat.module.ComponentKey;
 import dev.vaplus.anticheat.player.PlayerData;
+import dev.vaplus.anticheat.player.state.AttributeState;
 import dev.vaplus.anticheat.player.state.EffectState;
 import dev.vaplus.anticheat.player.state.ExemptionCause;
 import dev.vaplus.anticheat.player.state.TrackedEffect;
@@ -44,8 +45,8 @@ import java.util.Map;
  * or Conduit Power level; anything that only slows breaking (mining fatigue, water, air) is ignored,
  * which keeps the bound a lower bound. Pending effect windows, unknown or pending blocks and
  * creative/spectator (WORLD category exemption) are not judged. Servers that raise mining speed by
- * other means (custom enchantment levels, {@code block_break_speed} attribute plugins) must raise
- * {@code max-tool-speed} or disable {@code check-speed}.
+ * other means than the {@code mining_efficiency} / {@code block_break_speed} attributes (which are
+ * read when the server sends them) must raise {@code max-tool-speed} or disable {@code check-speed}.
  *
  * <p>Known bypasses: fast break on blocks outside the hardness table, breaking up to the best-tool
  * speed with a worse tool (held items are not tracked), and nukers limited to one block per tick.
@@ -219,13 +220,37 @@ public final class FastBreakCheck extends Check implements BlockCheck {
      * Fewest ticks between start and finish with the best legal tool; -1 when the block may break
      * instantly (no finish packet expected, nothing to judge) or the effect state is uncertain.
      */
+    /** Netherite tool speed, the fastest vanilla tool before Efficiency. */
+    static final double BEST_TOOL_BASE_SPEED = 9.0;
+    static final String[] MINING_EFFICIENCY = {"minecraft:mining_efficiency", "minecraft:player.mining_efficiency"};
+    static final String[] BLOCK_BREAK_SPEED = {"minecraft:block_break_speed", "minecraft:player.block_break_speed"};
+
+    /** The first known of the attribute's names (current and pre-1.21.2), or the fallback. */
+    private static double attribute(AttributeState attributes, String[] names, double fallback) {
+        for (String name : names) {
+            if (attributes.has(name)) {
+                double value = attributes.value(name);
+                return Double.isFinite(value) ? value : fallback;
+            }
+        }
+        return fallback;
+    }
+
     long requiredTicks(double hardness) {
         EffectState effects = player.effects();
         if (effects.pending(TrackedEffect.HASTE) || effects.pending(TrackedEffect.CONDUIT_POWER)) {
             return -1;
         }
+        AttributeState attributes = player.attributes();
+        if (attributes.pending()) {
+            return -1;
+        }
         int haste = Math.max(effects.level(TrackedEffect.HASTE), effects.level(TrackedEffect.CONDUIT_POWER));
-        double damage = maxToolSpeed * (1.0 + 0.2 * haste) / hardness / 30.0;
+        // 1.21+: Efficiency is the mining_efficiency attribute (added to a correct tool's speed),
+        // block_break_speed multiplies the result. Both only ever raise the bound here.
+        double toolSpeed = Math.max(maxToolSpeed, BEST_TOOL_BASE_SPEED + attribute(attributes, MINING_EFFICIENCY, 0.0));
+        double breakSpeed = Math.max(1.0, attribute(attributes, BLOCK_BREAK_SPEED, 1.0));
+        double damage = toolSpeed * breakSpeed * (1.0 + 0.2 * haste) / hardness / 30.0;
         if (!(damage < 1.0)) {
             return -1;
         }

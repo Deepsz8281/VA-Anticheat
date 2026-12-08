@@ -14,6 +14,7 @@ import dev.vaplus.anticheat.player.state.AttributeState;
 import dev.vaplus.anticheat.player.state.ExemptionCause;
 import dev.vaplus.anticheat.player.state.PoseState;
 import dev.vaplus.anticheat.player.state.VelocityState;
+import dev.vaplus.anticheat.simulation.PredictionSimulator;
 import dev.vaplus.anticheat.simulation.SimulationResult;
 import dev.vaplus.anticheat.world.mirror.BlockProperties;
 import dev.vaplus.anticheat.world.mirror.BlockSnapshot;
@@ -164,7 +165,9 @@ public final class SpeedCheck extends Check implements PositionCheck {
         if (!update.positionChanged()) {
             return;
         }
-        if (update.firstPosition() || update.teleport() || update.elapsedTicks() != 1 || !player.tickEndMode()) {
+        if (update.firstPosition() || update.teleport() || update.elapsedTicks() != 1 || !player.tickEndMode()
+                || PredictionSimulator.SKIP_ENTITY_NEARBY.equals(update.simulation().skipReason())) {
+            // entity pushing is not part of the bound
             previousValid = false;
             return;
         }
@@ -180,7 +183,9 @@ public final class SpeedCheck extends Check implements PositionCheck {
                 ? frictionBelow(update.fromX(), update.fromY(), update.fromZ()) : AIR_FRICTION;
         if (previousValid && !Double.isNaN(blockFriction) && tick - velocityTick > VELOCITY_GRACE_TICKS) {
             double acceleration = update.fromGround() ? groundAcceleration(blockFriction) : AIR_ACCELERATION;
-            double jump = update.fromGround() && update.deltaY() > 0.0 ? SPRINT_JUMP_BOOST : 0.0;
+            // the jump key counts too: under a low ceiling a jump can end without rising
+            double jump = update.fromGround() && (update.deltaY() > 0.0
+                    || (player.pose().inputKnown() && player.pose().jump())) ? SPRINT_JUMP_BOOST : 0.0;
             double physical = previousDistance * previousFriction + acceleration + jump;
             double bound = physical * LIMIT_MARGIN + limitTolerance;
             if (distance > bound && judgeable() && environmentClear(update)) {

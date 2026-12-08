@@ -83,7 +83,7 @@ class BadPacketsCheckTest {
     }
 
     @Test
-    @DisplayName("sprinting while sneaking flags once; either alone does not")
+    @DisplayName("sprinting while sneaking flags after the grace period; either alone does not")
     void pose() {
         Fixture fixture = fixture();
         fixture.player().pose().sprinting(true);
@@ -91,6 +91,13 @@ class BadPacketsCheckTest {
         assertEquals(0, fixture.check().violationCount());
 
         fixture.player().pose().sneaking(true);
+        // grace period: the first SPRINT_SNEAK_GRACE ticks must not flag
+        for (int i = 0; i < BadPacketsCheck.SPRINT_SNEAK_GRACE; i++) {
+            fixture.player().onClientTick();
+        }
+        assertEquals(0, fixture.check().violationCount(), "should not flag during grace period");
+
+        // after the grace, two more ticks raise+exceed the buffer
         fixture.player().onClientTick();
         fixture.player().onClientTick();
         assertEquals(1, fixture.check().violationCount(),

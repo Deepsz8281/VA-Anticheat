@@ -48,7 +48,12 @@ import java.util.Locale;
  * clock, so the flag rate is proportional to the speed-up (1.1x = one excess tick in ten).
  *
  * <p>Lag is not a false positive: packets delayed by the network arrive late, never early, and the
- * burst that follows a stall only brings the clock back to the present. To keep a client from
+ * burst that follows a stall only brings the clock back to the present. A client-side hitch (frame
+ * freeze, GC, chunk loading) needs one more allowance: after the freeze vanilla
+ * ({@code Minecraft#runTick}) first handles the queued packets, answering the newest marker, and
+ * only then runs up to 10 owed catch-up ticks in one burst. Those ticks belong to the time before
+ * that answer, so after a gap the lower bound below is lowered by the owed time
+ * ({@code min(gap, 10 ticks)}), and the allowance shrinks by one tick length per counted tick. To keep a client from
  * <em>banking</em> time (standing still or holding packets, then spending the saved ticks in one
  * burst), the clock is pulled up to the send time of the newest marker the client acknowledged,
  * minus {@code clock-drift-millis}: the client provably existed at that instant. What remains is
@@ -111,6 +116,10 @@ public final class TimerCheck extends Check implements ClientTickCheck, Outbound
     private int unanchoredTicks;
     /** Excess ticks since the last violation (details only). */
     private int excessTicks;
+    /** Vanilla's client catch-up limit: ticks run in one frame after a hitch. */
+    static final int MAX_CATCH_UP_TICKS = 10;
+    /** Catch-up time the client may still owe after a gap; lowers the marker floor, see class doc. */
+    private long owedNanos;
 
     public TimerCheck(PlayerData player) {
         super(player, DESCRIPTOR);
@@ -238,6 +247,7 @@ public final class TimerCheck extends Check implements ClientTickCheck, Outbound
         clock = 0L;
         unanchoredTicks = 0;
         excessTicks = 0;
+        owedNanos = 0L;
         lastMovementFull = false;
     }
 
@@ -309,13 +319,22 @@ public final class TimerCheck extends Check implements ClientTickCheck, Outbound
             }
             unanchoredTicks = 0;
             clock = now - driftNanos - (rtt > 0 ? rtt * NANOS_PER_MILLI / 2 : 0L);
+            owedNanos = 0L;
             return;
         }
         clock += tickNanos;
         long provenClientTime = acks.lastAckedSentAtNanos();
-        if (lastTickWallNanos != 0L && now - lastTickWallNanos > STALL_GAP_NANOS) {
+        long gap = lastTickWallNanos != 0L ? now - lastTickWallNanos : 0L;
+        if (gap > STALL_GAP_NANOS) {
             stallProvenTime = provenClientTime;
             negativeClock = 0L;
+        } else if (gap >= (MAX_CATCH_UP_TICKS * tickNanos * 4) / 5) {
+            // a hitch near vanilla's catch-up limit: the network may have shortened the visible gap
+            negativeClock = 0L;
+        }
+        if (gap > tickNanos) {
+            // the ticks after a gap may be vanilla catch-up ticks owed from before the marker answer
+            owedNanos = Math.max(owedNanos, Math.min(MAX_CATCH_UP_TICKS * tickNanos, gap));
         }
         lastTickWallNanos = now;
         negative(now, provenClientTime);
@@ -324,9 +343,11 @@ public final class TimerCheck extends Check implements ClientTickCheck, Outbound
             // ticks keep coming while marker answers do not: bank at most the limit
             provenClientTime = now - pingAbuseLimitNanos;
         }
-        if (provenClientTime != 0L && clock < provenClientTime - driftNanos) {
-            clock = provenClientTime - driftNanos;
+        if (provenClientTime != 0L && clock < provenClientTime - driftNanos - owedNanos) {
+            clock = provenClientTime - driftNanos - owedNanos;
         }
+        // each counted tick pays back one tick of the catch-up allowance: the floor rises with the burst
+        owedNanos = Math.max(0L, owedNanos - tickNanos);
         if (clock - now > 0L) {
             long ahead = clock - now;
             // Take the tick back out: the next flag needs a further tick of real speed-up.

@@ -15,6 +15,7 @@ help:
   - "%prefix%<gray>Commands:"
   - "<dark_gray> » <white>/ac alerts</white> <gray>toggle alerts"
   - "<dark_gray> » <white>/ac info <player></white> <gray>tracked state and violations"
+  - "<dark_gray> » <white>/ac brand <player></white> <gray>client, brand and version"
   - "<dark_gray> » <white>/ac logs <player> [page]</white> <gray>violation history"
   - "<dark_gray> » <white>/ac profile [reset]</white> <gray>check performance"
   - "<dark_gray> » <white>/ac debug <check|all> [player]</white> <gray>live check output"
@@ -40,6 +41,13 @@ info:
   - "<dark_gray> » <gray>Exemptions <white>%exemptions%"
   - "<dark_gray> » <gray>Channels <white>%channels%"
   - "<dark_gray> » <gray>Violations:"
+# Placeholders: %player% %client% %brand% %version% %protocol% %route% %channels%
+# The client name is read from the brand and plugin channels, which clients can fake.
+brand:
+  - "%prefix%<gray>Client of <white>%player%"
+  - "<dark_gray> » <gray>Client <white>%client%</white> <dark_gray>|</dark_gray> <gray>Brand <white>%brand%"
+  - "<dark_gray> » <gray>Version <white>%version%</white> <dark_gray>(protocol %protocol%, %route%)"
+  - "<dark_gray> » <gray>Channels <white>%channels%"
 info-violation: "<dark_gray>   - <white>%check%</white> <red>x%vl%</red> <dark_gray>(%count% total)"
 info-no-violations: "<dark_gray>   - <gray>none"
 

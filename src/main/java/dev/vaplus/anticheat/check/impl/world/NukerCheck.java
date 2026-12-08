@@ -40,7 +40,7 @@ import dev.vaplus.anticheat.world.BlockInteraction;
 public final class NukerCheck extends Check implements BlockCheck, ClientTickCheck {
 
     public static final int DEFAULT_MAX_BLOCKS_PER_TICK = 1;
-    public static final double DEFAULT_VIEW_EXPAND = 0.1;
+    public static final double DEFAULT_VIEW_EXPAND = 0.25;
     public static final double DEFAULT_VIEW_MARGIN = 1.0;
     static final double MULTI_WEIGHT = 1.0;
     static final double VIEW_WEIGHT = 1.0;

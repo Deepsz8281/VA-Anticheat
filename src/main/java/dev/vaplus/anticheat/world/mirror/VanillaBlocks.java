@@ -199,6 +199,17 @@ public final class VanillaBlocks {
         table.put(LAVA_BLOCK, properties(DEFAULT_FRICTION, 1.0, 1.0, LAVA, false, EMPTY, Set.of(), Set.of()));
         table.put(LADDER, properties(DEFAULT_FRICTION, 1.0, 1.0, NONE, true, FULL_FALLBACK, Set.of(), Set.of()));
         table.put(VINE, properties(DEFAULT_FRICTION, 1.0, 1.0, NONE, true, EMPTY, Set.of(), Set.of()));
+        // the rest of vanilla's #climbable tag: climbing them is not a jump, step or speed-up
+        BlockProperties vines = properties(DEFAULT_FRICTION, 1.0, 1.0, NONE, true, EMPTY, Set.of(), Set.of());
+        for (String name : new String[]{"twisting_vines", "twisting_vines_plant", "weeping_vines",
+                "weeping_vines_plant", "cave_vines", "cave_vines_plant"}) {
+            table.put(key(name), vines);
+        }
+        table.put(key("scaffolding"), properties(DEFAULT_FRICTION, 1.0, 1.0, NONE, true, FULL_FALLBACK,
+                Set.of(), Set.of(Uncertainty.UNCONFIRMED_COLLISION_SHAPE)));
+        // climbable with leather boots (LivingEntity#onClimbable), solid for them, empty otherwise
+        table.put(key("powder_snow"), properties(DEFAULT_FRICTION, 1.0, 1.0, NONE, true, FULL_FALLBACK,
+                Set.of(), Set.of(UNCONFIRMED_BLOCK_PROPERTIES)));
         table.put(BUBBLE_COLUMN, properties(DEFAULT_FRICTION, 1.0, 1.0, WATER, false, EMPTY,
                 Set.of(), Set.of(UNCONFIRMED_BLOCK_STATE)));
         BlockProperties bed = properties(DEFAULT_FRICTION, 1.0, 1.0, NONE, false, FULL_FALLBACK,

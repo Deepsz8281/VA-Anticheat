@@ -9,8 +9,9 @@ import java.util.List;
 /**
  * Replays a {@code -Dvaplus.record} file through the real movement pipeline: the first frame spawns
  * the player, every later frame becomes one position+rotation packet (world-space deltas between
- * consecutive frames). The world must be set up like the recorded one (flat known terrain); block
- * changes are not part of the recording format yet.
+ * consecutive frames). The world must be set up like the recorded one (flat known terrain): the
+ * harness replays movement ({@code M}) lines only, while {@code ReplayFile.blockEvents} parses the
+ * recorded block interactions and server block changes for analysis.
  */
 public final class ReplayHarness {
 

@@ -114,6 +114,29 @@ class TimerCheckTest {
     }
 
     @Test
+    @DisplayName("vanilla catch-up ticks after a client hitch (marker answered first) do not flag")
+    void clientHitchCatchUp() {
+        Fixture fixture = fixture();
+        // Low ping (30 ms round trip), one marker per tick.
+        for (int i = 0; i < 200; i++) {
+            fixture.markerRoundTrip(30);
+            fixture.tick(20_000);
+        }
+        for (int hitch = 0; hitch < 20; hitch++) {
+            // 500 ms client freeze: no ticks; a marker sent shortly before the frame is answered
+            // first, then the 10 owed ticks arrive within a few milliseconds.
+            fixture.harness().time.advanceNanos(470 * MILLI);
+            fixture.markerRoundTrip(30);
+            fixture.ticks(10, 300);
+            for (int i = 0; i < 100; i++) {
+                fixture.markerRoundTrip(30);
+                fixture.tick(20_000);
+            }
+        }
+        assertEquals(0, fixture.flags());
+    }
+
+    @Test
     @DisplayName("acknowledged markers stop a client from banking ticks while idle")
     void bankingIsBounded() {
         Fixture fixture = fixture();

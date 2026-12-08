@@ -20,6 +20,7 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPl
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerScoreboardObjective;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetPassengers;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateHealth;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateScore;
 import dev.vaplus.anticheat.module.ComponentKey;
@@ -36,7 +37,8 @@ import java.util.function.Function;
  * Anti-health-indicator prevention: rewrites outgoing packets so the viewer's client never learns
  * information vanilla does not display — the exact health, absorption, score and air of other
  * entities, the durability, enchantments and stack size of their equipment, their game mode in the
- * tab list, heart-rendered scoreboard values and (optionally) the viewer's own food saturation.
+ * tab list, their armor and armor toughness attributes, heart-rendered scoreboard values and
+ * (optionally) the viewer's own food saturation.
  * Health-indicator, "target HUD" and armor-durability cheats then show fake values.
  *
  * <h2>Pipeline position</h2>
@@ -132,6 +134,10 @@ public final class HealthIndicatorObfuscator implements OutboundTracker {
         } else if (type == PacketType.Play.Server.ENTITY_EQUIPMENT) {
             if (current.items()) {
                 onEquipment(player, event, current);
+            }
+        } else if (type == PacketType.Play.Server.UPDATE_ATTRIBUTES) {
+            if (current.armor()) {
+                onAttributes(state, event, current);
             }
         } else if (type == PacketType.Play.Server.PLAYER_INFO_UPDATE) {
             if (current.gamemode()) {
@@ -242,6 +248,26 @@ public final class HealthIndicatorObfuscator implements OutboundTracker {
             changed |= HealthIndicatorSpoofer.spoofItem(slot.getItem(), version, current);
         }
         if (changed) {
+            reEncode(event, packet);
+        }
+    }
+
+    /** Armor and armor toughness of other living entities (see {@link HealthIndicatorSpoofer#spoofAttributes}). */
+    private void onAttributes(HealthIndicatorState state, PacketSendEvent event, HealthIndicatorSettings current) {
+        WrapperPlayServerUpdateAttributes packet = wrapper(event, WrapperPlayServerUpdateAttributes.class,
+                WrapperPlayServerUpdateAttributes::new);
+        int entityId = packet.getEntityId();
+        EntityType entityType = state.type(entityId);
+        if (entityId == event.getUser().getEntityId()
+                || !HealthIndicatorSpoofer.living(entityType)
+                || HealthIndicatorSpoofer.exempt(entityType)
+                || (current.playersOnly() && entityType != EntityTypes.PLAYER)) {
+            return;
+        }
+        List<WrapperPlayServerUpdateAttributes.Property> patched =
+                HealthIndicatorSpoofer.spoofAttributes(packet.getProperties(), current);
+        if (patched != null) {
+            packet.setProperties(patched);
             reEncode(event, packet);
         }
     }

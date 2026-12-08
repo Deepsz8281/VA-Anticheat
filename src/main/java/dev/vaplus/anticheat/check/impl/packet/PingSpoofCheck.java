@@ -11,6 +11,7 @@ import dev.vaplus.anticheat.check.CheckDefaults;
 import dev.vaplus.anticheat.check.CheckDescriptor;
 import dev.vaplus.anticheat.check.CheckOptions;
 import dev.vaplus.anticheat.check.CheckSettings;
+import dev.vaplus.anticheat.check.ClientTickCheck;
 import dev.vaplus.anticheat.check.OutboundPacketCheck;
 import dev.vaplus.anticheat.check.PacketCheck;
 import dev.vaplus.anticheat.player.PlayerData;
@@ -31,14 +32,23 @@ import dev.vaplus.anticheat.player.state.ExemptionCause;
  * </ul>
  * "Much later" is above {@code max(min-difference-millis, ratio x the smaller round trip)}; a signal
  * needs {@code min-samples} keep-alives in a row (vanilla servers send one every 15 seconds).
+ *
+ * <p>Window freeze: while a 1.19.4+ client's main thread sits in {@code pollEvents} for more than
+ * 200 ms (the player drags or resizes the window), vanilla holds the keep-alive answer back and sends
+ * it at the start of the next client tick. The longest gap between client ticks while a keep-alive
+ * was pending is therefore taken off its round trip before comparing (only gaps of at least
+ * {@link #FREEZE_MIN_NANOS}). A fake-ping module holds the answer while the client keeps ticking, so
+ * it gets no allowance. (Idea from Grim's public PacketOrderP fix #3056; no Grim code used.)
  */
-public final class PingSpoofCheck extends Check implements PacketCheck, OutboundPacketCheck {
+public final class PingSpoofCheck extends Check implements PacketCheck, OutboundPacketCheck, ClientTickCheck {
 
     public static final long DEFAULT_MIN_DIFFERENCE_MILLIS = 250L;
     public static final double DEFAULT_RATIO = 1.0;
     public static final int DEFAULT_MIN_SAMPLES = 2;
     private static final int PENDING = 8;
     private static final long NANOS_PER_MILLI = 1_000_000L;
+    /** Vanilla only defers keep-alive answers once the main thread was frozen this long. */
+    static final long FREEZE_MIN_NANOS = 200L * NANOS_PER_MILLI;
 
     public static final CheckDescriptor DESCRIPTOR = CheckDescriptor.builder("pingspoof", CheckCategory.PACKET)
             .displayName("PingSpoof")
@@ -57,6 +67,10 @@ public final class PingSpoofCheck extends Check implements PacketCheck, Outbound
 
     private final long[] pendingIds = new long[PENDING];
     private final long[] pendingSentAt = new long[PENDING];
+    /** Longest client tick gap (window freeze) seen while each keep-alive was pending. */
+    private final long[] pendingFreeze = new long[PENDING];
+    /** Wall time of the last client tick; 0 = none yet. */
+    private long lastTickNanos;
     private int pendingNext;
     private int pendingSize;
     private int keepAliveRun;
@@ -85,6 +99,34 @@ public final class PingSpoofCheck extends Check implements PacketCheck, Outbound
     }
 
     @Override
+    public void onClientTick() {
+        onClientTickAt(player.context().time().nanoTime());
+    }
+
+    /** Primitive entry point (tests): a client tick at {@code nowNanos}. */
+    void onClientTickAt(long nowNanos) {
+        if (lastTickNanos != 0L) {
+            recordFreeze(nowNanos);
+        }
+        lastTickNanos = nowNanos;
+    }
+
+    /** Credits the tick gap ending at {@code nowNanos} to every keep-alive pending during it. */
+    private void recordFreeze(long nowNanos) {
+        long gap = nowNanos - lastTickNanos;
+        if (gap < FREEZE_MIN_NANOS) {
+            return;
+        }
+        for (int i = 0; i < pendingSize; i++) {
+            if (pendingIds[i] == Long.MIN_VALUE || pendingSentAt[i] >= nowNanos) {
+                continue;
+            }
+            long overlap = Math.min(gap, nowNanos - pendingSentAt[i]);
+            pendingFreeze[i] = Math.max(pendingFreeze[i], overlap);
+        }
+    }
+
+    @Override
     public void onPacketSend(PacketSendEvent event) {
         if (event.getPacketType() == PacketType.Play.Server.KEEP_ALIVE) {
             onKeepAliveSent(new WrapperPlayServerKeepAlive(event).getId(), player.context().time().nanoTime());
@@ -103,6 +145,7 @@ public final class PingSpoofCheck extends Check implements PacketCheck, Outbound
     void onKeepAliveSent(long id, long nowNanos) {
         pendingIds[pendingNext] = id;
         pendingSentAt[pendingNext] = nowNanos;
+        pendingFreeze[pendingNext] = 0L;
         pendingNext = (pendingNext + 1) % PENDING;
         pendingSize = Math.min(PENDING, pendingSize + 1);
     }
@@ -110,9 +153,15 @@ public final class PingSpoofCheck extends Check implements PacketCheck, Outbound
     /** Primitive entry point (tests): a keep-alive answer and the current marker round trip. */
     void onKeepAliveAnswer(long id, long nowNanos, long markerRttMillis) {
         long sentAt = Long.MIN_VALUE;
+        long freeze = 0L;
+        if (lastTickNanos != 0L) {
+            // a freeze still running when the answer arrives (the answer leads the next tick packet)
+            recordFreeze(nowNanos);
+        }
         for (int i = 0; i < pendingSize; i++) {
             if (pendingIds[i] == id) {
                 sentAt = pendingSentAt[i];
+                freeze = pendingFreeze[i];
                 pendingIds[i] = Long.MIN_VALUE;
                 break;
             }
@@ -122,9 +171,11 @@ public final class PingSpoofCheck extends Check implements PacketCheck, Outbound
             return;
         }
         long keepAliveRtt = Math.max(0L, (nowNanos - sentAt) / NANOS_PER_MILLI);
+        // the part of the round trip vanilla itself held the answer back (window freeze)
+        long heldRtt = Math.max(0L, (nowNanos - sentAt - freeze) / NANOS_PER_MILLI);
         long smaller = Math.min(keepAliveRtt, markerRttMillis);
         long allowed = Math.max(minDifferenceMillis, Math.round(smaller * ratio));
-        if (keepAliveRtt - markerRttMillis > allowed) {
+        if (heldRtt - markerRttMillis > allowed) {
             transactionRun = 0;
             if (++keepAliveRun >= minSamples) {
                 keepAliveRun = 0;

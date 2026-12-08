@@ -9,6 +9,7 @@ sub-commands, player names and check ids.
 |---|---|---|
 | `/ac alerts` | `ac.alerts` | Toggle alerts for yourself |
 | `/ac info <player>` | `ac.alerts` | Client version, ping and the player's current violation levels |
+| `/ac brand [player]` | `ac.alerts` | The player's client (named from the brand, or from plugin channels when the brand says vanilla), the raw brand, the client version with its protocol number and whether ViaVersion translates it, and the plugin channels. Without a name: your own client. Alias `/ac client`. Brands and channels are self-reported and easy to fake |
 | `/ac logs <player> [page]` | `ac.alerts` | Violation history of a player |
 | `/ac profile [reset]` | `ac.admin` | CPU cost per check (needs `profiling.enabled`) |
 | `/ac metrics [reset]` | `ac.admin` | Flags and flagged players per check, engine state |

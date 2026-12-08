@@ -112,7 +112,7 @@ typed per-player components (`registerComponent` → `ComponentKey`, resolved by
 trackers run at MONITOR priority (`OutboundStateListener`) and skip cancelled packets, so only state
 that really reaches the client is tracked. Holds expire after 60 client ticks (withholding guard).
 
-#### Current limitations (Phase 2, after round 3)
+#### Round 3 limitations (2026-11-13, historical — later rounds supersede this list)
 * Checks: `speed`, `fly`, `nofall` (`check/impl/movement`, `MovementChecksModule`) consume only
   `SimulationResult` and stay silent unless it is `COMPLETE`. Thresholds in `config.yml` are tuning values,
   not vanilla facts, and are not live-tuned yet. The visibility checks (`xray`, `freecam`, `esp`,
@@ -253,8 +253,13 @@ Perimeter). Intave's cloud/ML detection is not replicated; later phases use loca
   (player, check) inside a window before a setback is requested (`setback.confirmations`, default 2,
   `setback.window`, default 4000 ms). Single spikes no longer rubber-band a player.
 * **BadPackets** (`check.impl.packet`): pitch outside ±90° or non-finite, movement rate above
-  `max-movement-packets-per-second`, placement cursor outside the block box, DIG finish/cancel without a
-  matching start, sprint+sneak at once. PACKET category: no game-mode exemption.
+  `max-movement-packets-per-second` (the one-second window also restarts when the acked marker clock
+  moved a second, so packets held back by a network stall and delivered at once do not count as a
+  burst), placement cursor outside the block box, DIG finish/cancel without a matching start,
+  sprint+sneak at once (not while swimming, gliding, riptiding, flying or riding, where shift dives,
+  descends or dismounts). The use-item rotation (J) is not compared for riders: a turning vehicle
+  rotates the rider inside the tick. Keep-alive answers with ids below the first tracked id (sent
+  before the plugin enabled) are ignored. PACKET category: no game-mode exemption.
 * **Timer** (`check.impl.packet.TimerCheck`, id `timer`, PACKET): a client clock advances one tick
   length per client tick (tick-end packet on 1.21.2+, movement packet before; teleport answers and the
   duplicate position+look packet are skipped) and must never overtake `nanoTime`. Each tick in the
@@ -286,7 +291,9 @@ Perimeter). Intave's cloud/ML detection is not replicated; later phases use loca
   low state-independent blocks at the feet (farmland/dirt path 15/16, carpets 1/16) as the floor and uses
   the real top height for every floor layer. State-dependent shapes (slabs, stairs, fences) stay COMPLEX.
 * **Replay harness**: `-Dvaplus.record=<file>` appends one `M,<ms>,<x>,<y>,<z>,<yaw>,<pitch>,<ground>` line
-  per accepted movement packet (`diagnostics.ReplayRecorder`, closed in `onDisable`); `ReplayFile` parses it
-  tolerantly and `testutil.replay.ReplayHarness` feeds the frames through the real pipeline (world blocks
-  are not recorded, so replay on flat known terrain). `docs/SMOKE-TEST.md` plus `scripts/smoke-check.sh`
+  per accepted movement packet plus `A`/`B`/`W` lines for attacks, block interactions and server block
+  changes (`diagnostics.ReplayRecorder`, closed in `onDisable`); `ReplayFile` parses all four tolerantly
+  and `testutil.replay.ReplayHarness` feeds the `M` frames through the real pipeline. The harness only
+  replays movement, so set up the world like the recorded one (flat known terrain); the block lines are
+  for analysis and a future block-aware replay. `docs/SMOKE-TEST.md` plus `scripts/smoke-check.sh`
   document and check the live procedure.

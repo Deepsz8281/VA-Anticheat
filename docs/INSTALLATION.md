@@ -77,7 +77,7 @@ The console should show lines like these:
 
 ```
 [VAPlus] Server platform: Paper ...
-[VAPlus] Enabled with 51 checks.
+[VAPlus] Enabled with 70 checks.
 ```
 
 If you see `PacketEvents is not available; disabling VAPlus.`, PacketEvents is missing or failed to
@@ -87,7 +87,7 @@ load (see [Troubleshooting](#troubleshooting)).
 
 | Permission | Default | Grants |
 |---|---|---|
-| `ac.alerts` | op | Alerts, `/ac alerts`, `/ac info`, `/ac logs` |
+| `ac.alerts` | op | Alerts, `/ac alerts`, `/ac info`, `/ac brand`, `/ac logs` |
 | `ac.admin` | op | Everything in `ac.alerts` plus `/ac reload`, `/ac profile`, `/ac metrics`, `/ac debug` |
 | `ac.bypass` | false | The player is not checked at all |
 | `ac.healthindicator.bypass` | false | The player receives real health and equipment data of others |

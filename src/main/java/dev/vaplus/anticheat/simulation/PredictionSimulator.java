@@ -65,8 +65,10 @@ import static dev.vaplus.anticheat.simulation.PhysicsConstants.VERTICAL_DRAG;
  * vehicle, flight, creative/spectator, elytra/swimming, levitation (formula UNCONFIRMED),
  * unmodelled impulses (riptide, wind charge, lunge, ...), pending teleport, non-default
  * scale/26.2 friction/air-drag/bounciness attributes (exact formulas UNCONFIRMED), unknown rotation,
- * too many ticks, missing motion seed and any environment {@link SupportScan} rejects (unknown or
- * unloaded blocks, walls, edges, liquids, special blocks).
+ * too many ticks, missing motion seed, any environment {@link SupportScan} rejects (unknown or
+ * unloaded blocks, walls, edges, liquids, special blocks) and a living entity, boat, minecart or
+ * ghast near the move ({@link SolidEntities}: entity pushing and standing on entities are not
+ * modelled).
  *
  * <p>Compensation windows (phase 2 round 3): while a movement attribute update
  * ({@link AttributeState#pending()}), a movement effect change ({@link EffectState#pending}) or a
@@ -102,6 +104,8 @@ public final class PredictionSimulator implements MovementSimulator {
     public static final String SKIP_ATTRIBUTES_PENDING = "attributes-pending";
     /** A movement-effect change is between its two bracket acknowledgements. */
     public static final String SKIP_EFFECTS_PENDING = "effects-pending";
+    /** An entity that pushes the player or can carry it is near the move. */
+    public static final String SKIP_ENTITY_NEARBY = "entity-nearby";
 
     /** Upper bound of client ticks simulated for one packet. */
     public static final int MAX_TICKS = 20;
@@ -149,10 +153,18 @@ public final class PredictionSimulator implements MovementSimulator {
     private final ComponentKey<PredictionState> stateKey;
     private final ComponentKey<VelocityState> velocityKey;
     private final ComponentKey<WorldMirror> worldKey;
+    /** {@code null}: entities are not tracked (tests without the tracker). */
+    private final ComponentKey<SolidEntities> entitiesKey;
     private volatile LateKeys lateKeys;
 
     public PredictionSimulator(ComponentKey<PredictionState> stateKey, ComponentKey<VelocityState> velocityKey,
                                ComponentKey<WorldMirror> worldKey) {
+        this(stateKey, velocityKey, worldKey, null);
+    }
+
+    public PredictionSimulator(ComponentKey<PredictionState> stateKey, ComponentKey<VelocityState> velocityKey,
+                               ComponentKey<WorldMirror> worldKey, ComponentKey<SolidEntities> entitiesKey) {
+        this.entitiesKey = entitiesKey;
         this.stateKey = stateKey;
         this.velocityKey = velocityKey;
         this.worldKey = worldKey;
@@ -193,6 +205,11 @@ public final class PredictionSimulator implements MovementSimulator {
         if (gate != null) {
             state.invalidateSeed();
             return gate;
+        }
+        if (entitiesKey != null && player.component(entitiesKey).near(update.fromX(), update.fromY(),
+                update.fromZ(), update.toX(), update.toY(), update.toZ())) {
+            state.invalidateSeed();
+            return SKIP_ENTITY_NEARBY;
         }
         int ticks = update.elapsedTicks();
         AttributeState attributes = player.attributes();

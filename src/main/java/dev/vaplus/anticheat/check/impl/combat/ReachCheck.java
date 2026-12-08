@@ -41,7 +41,7 @@ import java.util.Arrays;
  * {@code max-reach} plus {@code hitbox-tolerance} (the previous behaviour). A lag window above
  * {@value #MAX_LAG_TICKS} ticks (typically marker answers held back to switch Reach off) is judged
  * against the target's whole recorded history (30 ticks) plus {@value #HELD_LAG_TOLERANCE}. Pending
- * attributes, a scaled attacker or unknown positions are not
+ * attributes, a scaled attacker, a scaled target (non-default scale attribute) or unknown positions are not
  * judged at all.
  *
  * <p>Targets come from {@link NearbyPlayers}, which only tracks entities the server sent to this
@@ -145,6 +145,12 @@ public final class ReachCheck extends Check implements CombatCheck, ClientTickCh
         }
         if (isExempt()) {
             lowerBuffer();
+            return;
+        }
+        NearbyPlayers tracked = player.component(trackedKey);
+        int target = tracked.indexOf(attack.entityId());
+        if (target >= 0 && tracked.scaled(target)) {
+            // a scaled target's box is larger or smaller than the vanilla one: not judged
             return;
         }
         if (!compensate || !player.tickEndMode()) {

@@ -1,5 +1,7 @@
 package dev.vaplus.anticheat.command;
 
+import com.github.retrooper.packetevents.PacketEvents;
+import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import dev.vaplus.anticheat.alert.AlertService;
 import dev.vaplus.anticheat.alert.DebugService;
 import dev.vaplus.anticheat.check.Check;
@@ -37,7 +39,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 
-/** {@code /ac alerts|info|logs|profile|debug|reload}. */
+/** {@code /ac alerts|info|brand|logs|profile|debug|reload}. */
 public final class AcCommand implements CommandExecutor, TabCompleter {
 
     private static final int LOG_PAGE_SIZE = 10;
@@ -92,6 +94,7 @@ public final class AcCommand implements CommandExecutor, TabCompleter {
         switch (args[0].toLowerCase(Locale.ROOT)) {
             case "alerts" -> alerts(sender);
             case "info" -> info(sender, args);
+            case "brand", "client" -> brand(sender, args);
             case "logs" -> logs(sender, args);
             case "profile" -> profile(sender, args);
             case "metrics" -> metrics(sender, args);
@@ -186,6 +189,43 @@ public final class AcCommand implements CommandExecutor, TabCompleter {
                     "count", Integer.toString(entry.count())));
         }
         deliver(sender, lines);
+    }
+
+    /** {@code /ac brand [player]}: the client a player uses (brand, mod channels) and its version. */
+    private void brand(CommandSender sender, String[] args) {
+        if (!require(sender, Permissions.ALERTS)) {
+            return;
+        }
+        // without a name: the sender's own client
+        PlayerData data = args.length >= 2 ? players.findByName(args[1])
+                : sender instanceof Player self ? players.get(self.getUniqueId()) : null;
+        if (data == null) {
+            sender.sendMessage(args.length >= 2 ? messages.render("unknown-player", "target", args[1])
+                    : messages.render("usage", "usage", "/ac brand <player>"));
+            return;
+        }
+        String brand = data.clientBrand();
+        List<String> channels = data.clientChannels();
+        ClientVersion version = data.clientVersion();
+        boolean versionKnown = version != null && version.getProtocolVersion() > 0;
+        int clientProtocol = versionKnown ? version.getProtocolVersion() : -1;
+        deliver(sender, messages.renderLines("brand",
+                "player", data.name(),
+                "client", ClientDescription.clientName(brand, channels),
+                "brand", brand,
+                "version", versionKnown ? version.getReleaseName() : "?",
+                "protocol", versionKnown ? Integer.toString(clientProtocol) : "?",
+                "route", ClientDescription.route(clientProtocol, serverProtocol()),
+                "channels", channelList(channels)));
+    }
+
+    private static int serverProtocol() {
+        try {
+            return PacketEvents.getAPI() != null
+                    ? PacketEvents.getAPI().getServerManager().getVersion().getProtocolVersion() : -1;
+        } catch (RuntimeException e) {
+            return -1;
+        }
     }
 
     private void logs(CommandSender sender, String[] args) {
@@ -402,14 +442,14 @@ public final class AcCommand implements CommandExecutor, TabCompleter {
         List<String> options = new ArrayList<>();
         if (args.length == 1) {
             if (sender.hasPermission(Permissions.ALERTS)) {
-                options.addAll(List.of("alerts", "info", "logs"));
+                options.addAll(List.of("alerts", "info", "brand", "logs"));
             }
             if (sender.hasPermission(Permissions.ADMIN)) {
                 options.addAll(List.of("profile", "metrics", "debug", "reload"));
             }
         } else if (args.length == 2) {
             switch (args[0].toLowerCase(Locale.ROOT)) {
-                case "info", "logs" -> addPlayerNames(options);
+                case "info", "brand", "client", "logs" -> addPlayerNames(options);
                 case "debug" -> {
                     options.add("all");
                     for (CheckDescriptor descriptor : checks.descriptors()) {

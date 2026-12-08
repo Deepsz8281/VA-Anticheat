@@ -36,6 +36,7 @@ public final class SimulationModule implements AnticheatModule {
     private ComponentKey<VelocityState> velocityKey;
     private ComponentKey<WorldMirror> worldKey;
     private ComponentKey<PredictionState> predictionKey;
+    private ComponentKey<SolidEntities> entitiesKey;
     private ComponentKey<AttributeTracker.SentAttributes> sentAttributesKey;
     private ComponentKey<EffectTracker.SentEffects> sentEffectsKey;
     private PredictionSimulator simulator;
@@ -69,7 +70,9 @@ public final class SimulationModule implements AnticheatModule {
         dev.vaplus.anticheat.pipeline.PoseFlagsTracker poseFlags = new dev.vaplus.anticheat.pipeline.PoseFlagsTracker(velocityKey);
         context.addOutboundTracker(poseFlags);
         context.addTickListener(poseFlags);
-        simulator = new PredictionSimulator(predictionKey, velocityKey, worldKey);
+        entitiesKey = context.registerComponent("solid-entities", SolidEntities.class, player -> new SolidEntities());
+        context.addOutboundTracker(new SolidEntityTracker(entitiesKey));
+        simulator = new PredictionSimulator(predictionKey, velocityKey, worldKey, entitiesKey);
         context.installSimulator(simulator);
 
         // Round 3: world feeder + attribute/effect trackers (after the velocity tracker).
@@ -91,6 +94,11 @@ public final class SimulationModule implements AnticheatModule {
     /** Per-player compensated world the engine reads; filled by {@link #worldTracker()}. */
     public ComponentKey<WorldMirror> worldMirrorKey() {
         return require(worldKey);
+    }
+
+    /** Entities near the player that push it or can carry it. */
+    public ComponentKey<SolidEntities> entitiesKey() {
+        return require(entitiesKey);
     }
 
     public ComponentKey<PredictionState> predictionKey() {

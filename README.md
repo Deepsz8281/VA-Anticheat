@@ -1,5 +1,7 @@
 # VA-Anticheat
 
+[![CI](https://github.com/Deepsz8281/VA-Anticheat/actions/workflows/ci.yml/badge.svg)](https://github.com/Deepsz8281/VA-Anticheat/actions/workflows/ci.yml)
+
 Prediction-based anticheat for Paper, Purpur and Folia, focused on movement and combat.
 Built on [PacketEvents](https://github.com/retrooper/packetevents).
 
@@ -7,7 +9,7 @@ Built on [PacketEvents](https://github.com/retrooper/packetevents).
 
 - **Movement simulation** that replays vanilla physics per tick and flags what no legal input explains
 - **70 checks** in five categories, each with its own buffer, VL decay and punishment profile
-- **Anti health indicator**: hides health, absorption, equipment details and game modes of other
+- **Anti health indicator**: hides health, absorption, armor values, equipment details and game modes of other
   entities from cheat clients
 - **Anti ESP / anti freecam**: players behind walls and buried containers stay hidden from the client
   until it could see them
@@ -93,6 +95,7 @@ Never run the developer jar on a production server.
 |---|---|
 | `/ac alerts` | Toggle alerts |
 | `/ac info <player>` | Show a player's state and violations |
+| `/ac brand <player>` | Show which client (brand, mod channels) and version a player uses |
 | `/ac logs <player> [page]` | Show the violation log |
 | `/ac profile` | Show check timings |
 | `/ac metrics [check\|reset]` | Flags per check and engine state; with a check: false-positive view (shadow flags, single-flag players, top players) |

@@ -136,6 +136,41 @@ class CombatChecksTest {
         }
 
         @Test
+        @DisplayName("a flick and a click in one frame is judged with the rotation that follows the attack")
+        void flickClick() {
+            Fixture fixture = fixture();
+            fixture.player().enableTickEndMode();
+            fixture.tracked().spawn(TARGET_ID, 0.5, FEET_Y, 3.5);
+            for (int i = 0; i < 10; i++) {
+                // last sent rotation looks away; the mouse already turned to the target when clicking
+                fixture.player().movement().applyRotation(180f, 0f);
+                fixture.player().onClientTick();
+                fixture.attack(TARGET_ID);
+                fixture.killaura().onSwing();
+                fixture.player().movement().applyRotation(2.0f, 4.0f);
+                fixture.player().onClientTick();
+            }
+            assertEquals(0, fixture.killaura().violationCount(),
+                    () -> "details: " + fixture.harness().alerts.alerts());
+        }
+
+        @Test
+        @DisplayName("attacks behind the back still flag when the next rotation stays away")
+        void behindAcrossTicks() {
+            Fixture fixture = fixture();
+            fixture.player().enableTickEndMode();
+            fixture.tracked().spawn(TARGET_ID, 0.5, FEET_Y, 3.5);
+            fixture.player().movement().applyRotation(180f, 0f);
+            for (int i = 0; i < 6; i++) {
+                fixture.attack(TARGET_ID);
+                fixture.killaura().onSwing();
+                fixture.player().onClientTick();
+            }
+            assertEquals(1, fixture.killaura().violationCount(),
+                    () -> "details: " + fixture.harness().alerts.alerts());
+        }
+
+        @Test
         @DisplayName("two different targets in one client tick flag; the same target twice or one per tick does not")
         void multiTarget() {
             Fixture fixture = fixture();

@@ -30,6 +30,8 @@ public final class NearbyPlayers {
     private final boolean[] playerEntity = new boolean[MAX_TRACKED];
     private final double[] halfWidth = new double[MAX_TRACKED];
     private final double[] baseHeight = new double[MAX_TRACKED];
+    /** The server sent a non-default {@code scale} attribute: the real box is not the vanilla one. */
+    private final boolean[] scaled = new boolean[MAX_TRACKED];
     /** Horizontal length of the entity's last position update (its speed per update, lenient for jumps). */
     private final double[] lastStep = new double[MAX_TRACKED];
     private int size;
@@ -79,6 +81,19 @@ public final class NearbyPlayers {
     /** Y of the hitbox centre. */
     public double centerY(int index) {
         return y[index] + height(index) * 0.5;
+    }
+
+    /** Whether the entity's {@code scale} attribute differs from 1 (box size unknown). */
+    public boolean scaled(int index) {
+        return scaled[index];
+    }
+
+    /** Entity attributes: a non-default scale. Unknown ids are ignored. */
+    public void setScaled(int entityId, boolean value) {
+        int index = indexOf(entityId);
+        if (index >= 0) {
+            scaled[index] = value;
+        }
     }
 
     /** Whether the tracked entity is currently invisible for this viewer. */
@@ -142,6 +157,7 @@ public final class NearbyPlayers {
             ids[index] = entityId;
             invisible[index] = false;
             sneaking[index] = false;
+            scaled[index] = false;
         }
         playerEntity[index] = isPlayer;
         halfWidth[index] = width * 0.5;
@@ -212,6 +228,7 @@ public final class NearbyPlayers {
             z[index] = z[last];
             invisible[index] = invisible[last];
             sneaking[index] = sneaking[last];
+            scaled[index] = scaled[last];
             playerEntity[index] = playerEntity[last];
             halfWidth[index] = halfWidth[last];
             baseHeight[index] = baseHeight[last];

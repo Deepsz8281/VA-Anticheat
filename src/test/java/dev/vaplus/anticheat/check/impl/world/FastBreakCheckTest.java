@@ -82,6 +82,21 @@ class FastBreakCheckTest {
     }
 
     @Test
+    @DisplayName("required ticks follow the server's mining_efficiency and block_break_speed attributes")
+    void miningAttributes() {
+        Fixture f = new Fixture();
+        // Efficiency X from a plugin: 9 + 101 = 110 tool speed -> 110 / 50 / 30 = 0.0733 -> 14 ticks
+        f.player.attributes().setBase("minecraft:mining_efficiency", 101.0);
+        assertEquals(13, f.check.requiredTicks(50.0));
+        f.player.attributes().setBase("minecraft:mining_efficiency", 0.0);
+        f.player.attributes().setBase("minecraft:block_break_speed", 2.0);
+        assertEquals(21, f.check.requiredTicks(50.0), "35 x 2 / 50 / 30 = 0.0467 -> 22 damage ticks");
+        // a lower value never lowers the bound below the best vanilla tool
+        f.player.attributes().setBase("minecraft:block_break_speed", 0.5);
+        assertEquals(42, f.check.requiredTicks(50.0));
+    }
+
+    @Test
     @DisplayName("legit: obsidian at the best-tool speed, slower breaks, stone, normal one-block-per-tick mining")
     void legit() {
         Fixture f = new Fixture();

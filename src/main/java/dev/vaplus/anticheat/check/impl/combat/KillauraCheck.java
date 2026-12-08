@@ -37,7 +37,13 @@ import java.util.List;
  * to the target's hitbox centre. Vanilla needs the crosshair on the hitbox (roughly ±45° for a close
  * target, less for a far one); a killaura that attacks everything in range ignores the rotation. The
  * default limit (75°) is deliberately generous: 180° mouse flicks exist, so it needs three aligned
- * samples before it flags.
+ * samples before it flags. The limit applies to the angle beyond the target's hitbox (its bounding
+ * sphere seen from the eye), so a crosshair on the edge of a close target is not read as off-target.
+ * Vanilla picks the crosshair target with the <em>current</em> mouse rotation, which reaches the
+ * server only with the next movement packet (a flick and a click in one frame): an attack that looks
+ * off-target is therefore judged again with the next rotation, and only the better of the two counts.
+ * The eye is taken at the pose's height and at the crawling height (0.4, pose not tracked), both
+ * scaled by the {@code scale} attribute.
  *
  * <p><b>Rotating auras</b> (Meteor's KillAura rotates by default, so the angle above is always small):
  * <ul>
@@ -46,7 +52,8 @@ import java.util.List;
  *       pitch within {@code lock-pitch-degrees} of its feet, body centre or eyes (the aim points auras
  *       offer). The client aims at the target as it renders it, so the error is the minimum over the
  *       target's recent tracked path (interpolated segments) seen from the current and the previous
- *       eye. {@code lock-min-attacks} of the last {@code lock-window} attacks (from
+ *       eye, limited to the ticks the client can still be rendering (round trip + interpolation), so a
+ *       strafing target's whole path does not offer every yaw. {@code lock-min-attacks} of the last {@code lock-window} attacks (from
  *       {@code lock-min-distance} blocks) locked is a violation of its own (the window is its buffer). A crosshair lands
  *       somewhere on the body; on one of three exact points several times in a row it does not.</li>
  *   <li>{@code cooldown-timing} (1.21.2+): auras attack on the first tick the attack cooldown is full.
@@ -111,6 +118,12 @@ public final class KillauraCheck extends Check
     static final double LOCK_MAX_DISTANCE = 6.5;
     /** Eye height as a fraction of the box height (1.62 / 1.8; mobs are close to it). */
     static final double EYE_FRACTION = 0.9;
+    /** Eye height of the swimming, gliding and crawling poses. */
+    static final double LOW_EYE_HEIGHT = 0.4;
+    /** Half the width of a player hitbox. */
+    static final double HALF_WIDTH = 0.3;
+    /** Client ticks of entity interpolation (and one of slack) on top of the round trip. */
+    static final int LOCK_RENDER_TICKS = 4;
 
     public static final CheckDescriptor DESCRIPTOR = CheckDescriptor.builder("killaura", CheckCategory.COMBAT)
             .displayName("Killaura")
@@ -178,6 +191,17 @@ public final class KillauraCheck extends Check
     private int containerEpoch;
     private boolean containerOpen;
 
+    // angle: an off-target attack waiting for the next rotation
+    private boolean anglePending;
+    private int pendingAngleEntity;
+    private double pendingAngle;
+    private double pendingDistance;
+    private double pendingAllowance;
+    private final double[] pendingEyeY = new double[2];
+    private double pendingDx;
+    private double pendingTargetY;
+    private double pendingDz;
+
     // swing after attack (tick-end clients)
     private boolean awaitingSwing;
     private int awaitingSwingEntity;
@@ -220,6 +244,7 @@ public final class KillauraCheck extends Check
     @Override
     protected void onReset() {
         lastAttackTick = -1L;
+        anglePending = false;
         stopUsing();
         closeContainer();
         awaitingSwing = false;
@@ -332,6 +357,7 @@ public final class KillauraCheck extends Check
     @Override
     public void onClientTick() {
         recordLockPath();
+        resolvePendingAngle();
         if (awaitingSwing) {
             awaitingSwing = false;
             if (checkNoSwing && player.tickEndMode() && !isExempt()) {
@@ -397,30 +423,84 @@ public final class KillauraCheck extends Check
             return;
         }
         PoseState pose = player.pose();
-        double eyeY = movement.y() + (pose.sneaking()
-                ? FreecamCheck.SNEAKING_EYE_HEIGHT : FreecamCheck.STANDING_EYE_HEIGHT);
+        double scale = player.attributes().scale();
+        double poseEye = pose.swimming() || pose.gliding() ? LOW_EYE_HEIGHT
+                : pose.sneaking() ? FreecamCheck.SNEAKING_EYE_HEIGHT : FreecamCheck.STANDING_EYE_HEIGHT;
+        double[] eyes = {movement.y() + poseEye * scale, movement.y() + LOW_EYE_HEIGHT * scale};
         double targetY = tracked.centerY(index);
         double dx = tracked.x(index) - movement.x();
-        double dy = targetY - eyeY;
         double dz = tracked.z(index) - movement.z();
-        double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        double centerDy = targetY - eyes[0];
+        double distance = Math.sqrt(dx * dx + centerDy * centerDy + dz * dz);
         if (distance < MIN_DISTANCE || distance > maxDistance) {
             lowerBuffer();
             return;
         }
-        FreecamCheck.direction(movement.yaw(), movement.pitch(), look);
-        double dot = (dx * look[0] + dy * look[1] + dz * look[2]) / distance;
-        double angle = Math.toDegrees(Math.acos(Math.max(-1.0, Math.min(1.0, dot))));
+        double height = tracked.height(index);
+        double radius = Math.sqrt(2.0 * HALF_WIDTH * HALF_WIDTH + height * height / 4.0);
+        double allowance = Math.toDegrees(Math.asin(Math.min(1.0, radius / distance)));
+        double angle = angle(movement.yaw(), movement.pitch(), dx, dz, targetY, eyes);
         if (debugging()) {
             debug("entity=" + attack.entityId() + " angle=" + CombatOptions.number(angle)
+                    + " allowance=" + CombatOptions.number(allowance)
                     + " limit=" + CombatOptions.number(maxAngle) + " distance="
                     + CombatOptions.number(distance) + " buffer=" + CombatOptions.number(buffer()));
         }
-        if (angle > maxAngle) {
-            flag(1.0, "entity=" + attack.entityId()
+        // a sample still waiting for its next rotation did not get one: judge it as it is
+        resolvePendingAngle();
+        if (angle - allowance <= maxAngle) {
+            lowerBuffer();
+            return;
+        }
+        anglePending = true;
+        pendingAngleEntity = attack.entityId();
+        pendingAngle = angle;
+        pendingDistance = distance;
+        pendingAllowance = allowance;
+        pendingEyeY[0] = eyes[0];
+        pendingEyeY[1] = eyes[1];
+        pendingDx = dx;
+        pendingTargetY = targetY;
+        pendingDz = dz;
+    }
+
+    /** Smallest angle between the look direction and the target centre over the eye candidates. */
+    private double angle(float yaw, float pitch, double dx, double dz, double targetY, double[] eyes) {
+        FreecamCheck.direction(yaw, pitch, look);
+        double best = 180.0;
+        for (double eyeY : eyes) {
+            double dy = targetY - eyeY;
+            double length = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (length < 1.0e-6) {
+                return 0.0;
+            }
+            double dot = (dx * look[0] + dy * look[1] + dz * look[2]) / length;
+            best = Math.min(best, Math.toDegrees(Math.acos(Math.max(-1.0, Math.min(1.0, dot)))));
+        }
+        return best;
+    }
+
+    /**
+     * Judges the off-target attack held back for the next rotation: the better of the rotation at the
+     * attack and the one that arrived since counts (vanilla picked the target with the newer one).
+     */
+    private void resolvePendingAngle() {
+        if (!anglePending) {
+            return;
+        }
+        anglePending = false;
+        MovementState movement = player.movement();
+        double angle = pendingAngle;
+        if (movement.rotationKnown()) {
+            angle = Math.min(angle, angle(movement.yaw(), movement.pitch(), pendingDx, pendingDz,
+                    pendingTargetY, pendingEyeY));
+        }
+        if (angle - pendingAllowance > maxAngle && !isExempt()) {
+            flag(1.0, "entity=" + pendingAngleEntity
                     + " angle=" + CombatOptions.number(angle)
+                    + " allowance=" + CombatOptions.number(pendingAllowance)
                     + " limit=" + CombatOptions.number(maxAngle)
-                    + " distance=" + CombatOptions.number(distance));
+                    + " distance=" + CombatOptions.number(pendingDistance));
         } else {
             lowerBuffer();
         }
@@ -504,7 +584,11 @@ public final class KillauraCheck extends Check
         double prevX = tracked.x(index);
         double prevY = tracked.y(index);
         double prevZ = tracked.z(index);
-        for (int i = pathSize - 1; i >= 0; i--) {
+        // only what the client can still be rendering: one round trip plus the interpolation ticks
+        long rtt = player.acks().smoothedRttMillis();
+        int oldest = rtt < 0 ? 0
+                : Math.max(0, pathSize - (int) Math.min(LOCK_HISTORY, (rtt + 49) / 50 + LOCK_RENDER_TICKS));
+        for (int i = pathSize - 1; i >= oldest; i--) {
             int slot = (pathHead + i) % LOCK_HISTORY;
             double x = pathX[slot];
             double y = pathY[slot];

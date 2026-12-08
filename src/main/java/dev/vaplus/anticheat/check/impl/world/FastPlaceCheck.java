@@ -150,7 +150,8 @@ public final class FastPlaceCheck extends Check implements BlockCheck {
         String signal = null;
         if (streak >= maxStreak) {
             signal = "streak";
-        } else if (currentCount >= maxPerTick) {
+        } else if (currentCount == maxPerTick) {
+            // once per tick: clicks queued during a client stall all land in one tick
             signal = "burst";
         } else if (windowTotal > maxPerWindow) {
             signal = "rate";

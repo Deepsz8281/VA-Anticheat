@@ -34,7 +34,6 @@ import dev.vaplus.anticheat.player.PlayerData;
 import dev.vaplus.anticheat.player.PlayerDataRegistry;
 import dev.vaplus.anticheat.profiling.CheckProfiler;
 import dev.vaplus.anticheat.profiling.PerformanceGovernor;
-import dev.vaplus.anticheat.profiling.PerformanceGovernor;
 import dev.vaplus.anticheat.simulation.InactiveSimulator;
 import dev.vaplus.anticheat.simulation.SimulationModule;
 import dev.vaplus.anticheat.util.TimeSource;

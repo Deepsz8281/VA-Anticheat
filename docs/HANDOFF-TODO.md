@@ -1,4 +1,6 @@
-# Handoff TODO (Phase 2, Runde 3 abgeschlossen — Runde 4 offen) — for the next AI
+# Handoff TODO — for the next AI
+
+The round records below are chronological; the newest state is at the end of the file.
 
 Project: VA+ / VAPlus anticheat (repository root). Read `docs/ARCHITECTURE.md` and
 `docs/PHASE2-BRIEF.md` first, then `docs/research/version-notes.md`. Phases are run strictly one at a time.
@@ -27,7 +29,7 @@ mvn -B clean verify
 Artifacts: jar at `target/VAPlus-0.1.0-SNAPSHOT.jar` (Java 21 bytecode, contains `config.yml`,
 `messages.yml`, `plugin.yml`; `folia-supported: true`, `depend: [packetevents]`).
 
-## Current state (2026-11-13): PHASE 2, ROUND 3 DONE — `mvn -B clean verify`: 695 tests green
+## Round 3 record (2026-11-13) — superseded by the newer rounds below; `mvn -B clean verify`: 695 tests green
 
 Round 3 ran with 2 parallel agents (strict mode). LEAD added `new MovementChecksModule()` as 4th entry
 in `VAPlusPlugin.modules()` (after `SimulationModule`) and ran `mvn -B clean verify`: **695 tests, 0 failures**.
@@ -439,6 +441,8 @@ included (see the final count in the round report); the jar is `target/VAPlus-0.
   shadow mode on competitive servers before enforcing.
 * Combat targets: player entities only; passengers/scale/mobs untracked.
 * Replay format stores movement only, not block changes or attacks; replay on flat known terrain.
+  _(Superseded: the recorder now writes `A`/`B`/`W` lines as well, `ReplayFile` parses them, and the
+  harness still replays movement only.)_
 * Slabs/stairs/fences stay COMPLEX because `BlockKey` has no state properties.
 
 ## Round 6 (2026-11-15): timer check, killaura multi-target — `mvn -B -o test`: 798 tests green
@@ -620,3 +624,26 @@ rotations is additionally caught by `post` (it places from the post-motion hook)
 - Whether the client's crosshair at input time uses the rotation between the two sent rotations (model
   assumption). Run with `log-only: true` and watch `/ac debug scaffold` for `signal=ray miss=` values.
 - Telly/god-bridging with very fast flicks could approach the snap pattern; thresholds are conservative.
+
+## Maintenance (2026-12-07): GitHub operations + documentation guard
+
+No new check logic this round; the previous round's timer/packet-order re-sync fixes stay as they are.
+
+- **GitHub Actions**: `.github/workflows/ci.yml` runs `mvn -B -ntp verify` on Java 21 for pushes to
+  `main`/`master`, every pull request and manual runs, compiles the `dev` profile as a second step,
+  uploads the production jar and keeps surefire reports on failure. `.github/workflows/release.yml` builds the
+  jar and creates a GitHub release on a `v*` tag. `.github/dependabot.yml` keeps Maven and the actions
+  current (minor/patch grouped), and the PR/issue templates ask for the check id, config and logs.
+- **Documentation drift fixed**: `docs/CHECKS.md`, `docs/README.md` and `docs/INSTALLATION.md` said
+  51 checks (and `docs/SMOKE-TEST.md` said 12) while `config.yml` and the code had 70. New
+  `CheckDocumentationTest` reads the bundled config, `docs/CHECKS.md`, `docs/README.md`, `README.md`,
+  `docs/INSTALLATION.md` and `docs/SMOKE-TEST.md` and fails when a documented id, the table set, a
+  stated count or the shadow-mode note drifts; the table ids must equal the configured check ids
+  exactly.
+- **Quality**: duplicate `PerformanceGovernor` import in `VAPlusPlugin` removed; `.editorconfig`
+  added; README has the CI badge.
+- **Verification**: javac + JUnit platform launcher (Maven is not installed here): **1461 tests, 0
+  failures**; the five new YAML files parse with SnakeYAML. No live-server run and no benchmark.
+- Still open from the earlier list: the worktree is uncommitted, there is no LICENSE file (the
+  project needs the owner's licence choice) and the live smoke test (`docs/SMOKE-TEST.md`) remains
+  unexecuted.

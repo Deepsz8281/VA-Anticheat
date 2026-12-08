@@ -92,6 +92,9 @@ anti-health-indicator:
     randomize: true
   # Hide the absorption hearts of other players.
   absorption: true
+  # Hide the armor points and armor toughness of other entities (synced attributes read by
+  # target-HUD mods). Worn armor stays visible; the client does not need others' armor values.
+  armor: true
   # Hide the score (experience) of other players.
   experience: true
   # Show other entities with full air.

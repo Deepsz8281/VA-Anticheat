@@ -116,6 +116,11 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     static final int MAX_KEEPALIVES = 32;
     static final double SURE = 2.0;
     static final double LIKELY = 1.0;
+    /** Consecutive ticks of sprint+sneak before the pose check flags. */
+    static final int SPRINT_SNEAK_GRACE = 4;
+    /** Degrees of rotation difference tolerated between a USE_ITEM and the tick's movement. */
+    static final float USE_ROTATION_TOLERANCE = 5.0f;
+    private static final float USE_ROTATION_TOLERANCE_SQ = USE_ROTATION_TOLERANCE * USE_ROTATION_TOLERANCE;
 
     private static final long MOVE_EXEMPT = ExemptionCause.mask(ExemptionCause.JOIN, ExemptionCause.RESPAWN,
             ExemptionCause.WORLD_CHANGE, ExemptionCause.TELEPORT, ExemptionCause.VEHICLE);
@@ -157,6 +162,8 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
 
     private long rateWindowStart;
     private int rateWindowCount;
+    /** Acked marker send time at the window start: packets held back by lag carry older acks. */
+    private long rateWindowClock;
 
     private boolean digActive;
     private int digX;
@@ -185,7 +192,6 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     private boolean useRotationPending;
     private float useYaw;
     private float usePitch;
-    private int useMismatches;
     // M
     private boolean dead;
     private long aliveAtNanos = Long.MIN_VALUE / 2;
@@ -194,6 +200,8 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     private final long[] keepAlives = new long[MAX_KEEPALIVES];
     private int keepAliveCount;
     private boolean keepAliveTracked;
+    /** First keep-alive id recorded: older answers belong to keep-alives sent before tracking began. */
+    private long firstKeepAlive;
     // R
     private long starvationClock = Long.MIN_VALUE;
     private long starvationWall;
@@ -208,6 +216,8 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     private float lastDeltaYaw;
     private long rotationSetAtNanos = Long.MIN_VALUE / 2;
     private boolean rotationAfterTeleport;
+    // pose grace
+    private int sprintSneakTicks;
     // X, Z
     private int sprintActionsThisTick;
     private int inputsThisTick;
@@ -254,6 +264,8 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
         digActive = false;
         rateWindowCount = 0;
         rateWindowStart = 0L;
+        rateWindowClock = 0L;
+        sprintSneakTicks = 0;
         onNewLife(true);
     }
 
@@ -332,14 +344,20 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
             return;
         }
         long now = player.context().time().nanoTime();
-        if (rateWindowStart == 0L || now - rateWindowStart >= RATE_WINDOW_NANOS) {
+        long clock = player.acks().lastAckedSentAtNanos();
+        // a network stall delivers a second of held-back packets at once: their marker answers
+        // arrive in the same burst, so the acked clock moves on with them and the window restarts
+        boolean clockMoved = clock != 0L && rateWindowClock != 0L && clock - rateWindowClock >= RATE_WINDOW_NANOS;
+        if (rateWindowStart == 0L || now - rateWindowStart >= RATE_WINDOW_NANOS || clockMoved) {
             rateWindowStart = now;
+            rateWindowClock = clock;
             rateWindowCount = 0;
         }
         rateWindowCount++;
         if (rateWindowCount > maxPacketsPerSecond) {
             rateWindowCount = 0;
             rateWindowStart = now;
+            rateWindowClock = clock;
             flag(LIKELY, "movement-rate>" + maxPacketsPerSecond + "/s");
         }
     }
@@ -532,14 +550,15 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
                 return;
             }
         }
+        if (id < firstKeepAlive) {
+            // vanilla ids are timestamps: this one was sent before the plugin started tracking
+            return;
+        }
         flag(SURE, "keepalive id=" + id + " was never sent");
     }
 
     /** Rotation inside a use-item packet (J); compared at the end of the tick. */
     void onUseItemRotation(float yaw, float pitch) {
-        if (useRotationPending && (yaw != useYaw || pitch != usePitch)) {
-            useMismatches++;
-        }
         useRotationPending = true;
         useYaw = yaw;
         usePitch = pitch;
@@ -622,6 +641,9 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     }
 
     void onKeepAliveSent(long id) {
+        if (!keepAliveTracked) {
+            firstKeepAlive = id;
+        }
         keepAliveTracked = true;
         if (keepAliveCount == MAX_KEEPALIVES) {
             System.arraycopy(keepAlives, 1, keepAlives, 0, MAX_KEEPALIVES - 1);
@@ -650,9 +672,9 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
         sneakKnown = false;
         inBed = false;
         noPositionPackets = 0;
+        sprintSneakTicks = 0;
         slowMoveBaseline = false;
         useRotationPending = false;
-        useMismatches = 0;
         starvationClock = Long.MIN_VALUE;
         if (dead || join) {
             aliveAtNanos = player.context().time().nanoTime();
@@ -760,23 +782,29 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     public void onClientTick() {
         if (checkPose) {
             PoseState pose = player.pose();
-            if (pose.sprinting() && pose.sneaking()) {
-                flag(LIKELY, "sprinting while sneaking");
+            // shift while sprinting is vanilla when it means dive (swimming), descend (flight),
+            // or dismount (vehicle), and while gliding or spinning with riptide
+            boolean shiftUsed = pose.swimming() || pose.gliding() || pose.riptiding()
+                    || player.abilities().flying() || player.vehicle().inVehicle();
+            if (pose.sprinting() && pose.sneaking() && !shiftUsed) {
+                if (++sprintSneakTicks > SPRINT_SNEAK_GRACE) {
+                    flag(LIKELY, "sprinting while sneaking for " + sprintSneakTicks + " ticks");
+                }
             } else {
+                sprintSneakTicks = 0;
                 lowerBuffer();
             }
         }
         if (useRotationPending) {
             MovementState movement = player.movement();
-            if (useYaw != movement.yaw() || usePitch != movement.pitch()) {
-                useMismatches++;
-            }
-            if (useMismatches > 0 && !isExempt() && player.abilities().gameMode() != GameMode.SPECTATOR) {
+            if (useRotationDiffers(useYaw, movement.yaw(), usePitch, movement.pitch())
+                    && !isExempt() && player.abilities().gameMode() != GameMode.SPECTATOR
+                    // a turning vehicle rotates the rider between the use packet and the tick's rotation
+                    && !player.vehicle().inVehicle() && !player.exemptions().isActive(ExemptionCause.VEHICLE)) {
                 flag(SURE, "use-rotation use=" + useYaw + "/" + usePitch
-                        + " tick=" + movement.yaw() + "/" + movement.pitch() + " mismatches=" + useMismatches);
+                        + " tick=" + movement.yaw() + "/" + movement.pitch());
             }
             useRotationPending = false;
-            useMismatches = 0;
         }
         if (ticksSincePosition < Integer.MAX_VALUE / 2) {
             ticksSincePosition++;
@@ -801,6 +829,14 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
             violation(details);
             resetBuffer();
         }
+    }
+
+    private static boolean useRotationDiffers(float yaw1, float yaw2, float pitch1, float pitch2) {
+        float dy = yaw1 - yaw2;
+        float dp = pitch1 - pitch2;
+        if (dy > 180.0f) dy -= 360.0f;
+        else if (dy < -180.0f) dy += 360.0f;
+        return dy * dy + dp * dp > USE_ROTATION_TOLERANCE_SQ;
     }
 
     private static boolean withinUnitBox(float value) {

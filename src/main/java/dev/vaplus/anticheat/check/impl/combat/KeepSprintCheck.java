@@ -47,7 +47,7 @@ public final class KeepSprintCheck extends Check implements CombatCheck, PacketC
     static final double SPRINT_JUMP_BOOST = 0.2;
     static final double AIR_ACCELERATION = 0.026;
     static final double AIR_FRICTION = 0.91;
-    static final int VELOCITY_GRACE_TICKS = 10;
+    static final int VELOCITY_GRACE_TICKS = 20;
     public static final double DEFAULT_TOLERANCE = 0.03;
     /** Below this previous speed the slowdown is too small to see. */
     public static final double DEFAULT_MIN_SPEED = 0.15;

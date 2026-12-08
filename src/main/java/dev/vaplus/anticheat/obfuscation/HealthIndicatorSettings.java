@@ -25,6 +25,7 @@ import java.util.concurrent.ThreadLocalRandom;
  * @param heartsScoreboard hide the values of scoreboard objectives rendered as hearts
  * @param foodSaturation   hide the viewer's own food saturation
  * @param scoreboardObjectives additional health objective names, including integer-rendered ones
+ * @param armor            hide the armor and armor toughness attributes of other living entities
  */
 public record HealthIndicatorSettings(
         boolean enabled,
@@ -42,7 +43,8 @@ public record HealthIndicatorSettings(
         boolean gamemode,
         boolean heartsScoreboard,
         boolean foodSaturation,
-        List<String> scoreboardObjectives) {
+        List<String> scoreboardObjectives,
+        boolean armor) {
 
     public static final float DEFAULT_SPOOF_HEALTH = 20.0f;
     /** Largest accepted spoof value; far above every vanilla max health and still a sane float. */
@@ -53,6 +55,17 @@ public record HealthIndicatorSettings(
         if (!(spoofHealth >= 1.0f) || spoofHealth > MAX_SPOOF_HEALTH) {
             throw new IllegalArgumentException("spoof health must be between 1 and " + MAX_SPOOF_HEALTH);
         }
+    }
+
+    /** Existing callers without the armor switch (armor attributes are hidden). */
+    public HealthIndicatorSettings(boolean enabled, boolean playersOnly, boolean health, float spoofHealth,
+                                   boolean randomize, boolean absorption, boolean score, boolean airTicks,
+                                   boolean items, boolean stackAmount, boolean durability, boolean enchantments,
+                                   boolean gamemode, boolean heartsScoreboard, boolean foodSaturation,
+                                   List<String> scoreboardObjectives) {
+        this(enabled, playersOnly, health, spoofHealth, randomize, absorption, score, airTicks, items,
+                stackAmount, durability, enchantments, gamemode, heartsScoreboard, foodSaturation,
+                scoreboardObjectives, true);
     }
 
     /** Existing callers that only protect heart-rendered objectives. */
@@ -123,6 +136,7 @@ public record HealthIndicatorSettings(
                 section.getBoolean("hearts-scoreboard", d.heartsScoreboard),
                 section.getBoolean("food-saturation", d.foodSaturation),
                 section.getStringList("scoreboard-objectives").stream().map(String::strip)
-                        .filter(name -> !name.isEmpty()).distinct().toList());
+                        .filter(name -> !name.isEmpty()).distinct().toList(),
+                section.getBoolean("armor", d.armor));
     }
 }

@@ -9,7 +9,7 @@ depend: [packetevents]
 commands:
   ac:
     description: VA+ anticheat staff command
-    usage: /ac <alerts|info|logs|profile|debug|reload>
+    usage: /ac <alerts|info|brand|logs|profile|debug|reload>
     aliases: [vaplus, anticheat]
 
 permissions:

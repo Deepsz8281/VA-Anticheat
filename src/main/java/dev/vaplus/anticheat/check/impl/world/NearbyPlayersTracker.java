@@ -15,6 +15,7 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEn
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityTeleport;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnPlayer;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes;
 import dev.vaplus.anticheat.module.ComponentKey;
 import dev.vaplus.anticheat.pipeline.OutboundTracker;
 import dev.vaplus.anticheat.player.PlayerData;
@@ -99,6 +100,19 @@ public final class NearbyPlayersTracker implements OutboundTracker {
                 int flags = value.intValue();
                 tracked.setInvisible(packet.getEntityId(), (flags & 0x20) != 0);
                 tracked.setSneaking(packet.getEntityId(), (flags & 0x02) != 0);
+            }
+        } else if (type == PacketType.Play.Server.UPDATE_ATTRIBUTES) {
+            WrapperPlayServerUpdateAttributes packet = new WrapperPlayServerUpdateAttributes(event);
+            java.util.List<WrapperPlayServerUpdateAttributes.Property> properties = packet.getProperties();
+            if (properties != null) {
+                for (WrapperPlayServerUpdateAttributes.Property property : properties) {
+                    String key = property.getKey();
+                    if (key != null && key.endsWith("scale")) {
+                        java.util.List<?> modifiers = property.getModifiers();
+                        tracked.setScaled(packet.getEntityId(), Math.abs(property.getValue() - 1.0) > 1.0e-6
+                                || (modifiers != null && !modifiers.isEmpty()));
+                    }
+                }
             }
         } else if (type == PacketType.Play.Server.DESTROY_ENTITIES) {
             WrapperPlayServerDestroyEntities packet = new WrapperPlayServerDestroyEntities(event);

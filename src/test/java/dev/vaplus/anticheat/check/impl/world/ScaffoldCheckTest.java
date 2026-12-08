@@ -280,6 +280,26 @@ class ScaffoldCheckTest {
     }
 
     @Test
+    @DisplayName("snap: crystal PvP flicks (place, look back, hit) do not flag while in combat")
+    void snapIgnoredInCombat() {
+        Fixture f = new Fixture();
+        rotate(f, 0f, 0f, 1f, 0f);
+        f.player.onClientTick();
+        for (int i = 0; i < 6; i++) {
+            f.check.onAttack();
+            rotate(f, 1f, 0f, 120f, 80f);
+            f.place(1, 63, 0, BlockFace.UP, 0.5f, 1.0f, 0.5f);
+            f.player.onClientTick();
+            rotate(f, 120f, 80f, 122f, 81f);
+            f.player.onClientTick();
+            rotate(f, 122f, 81f, 1f, 0f);
+            f.player.onClientTick();
+        }
+        assertTrue(f.harness.alerts.alerts().stream().noneMatch(a -> a.details().contains("signal=snap")),
+                () -> "alerts: " + f.harness.alerts.alerts());
+    }
+
+    @Test
     @DisplayName("geometry helpers: eye height range and face planes")
     void helpers() {
         assertFalse(ScaffoldCheck.faceVisible(BlockFace.UP, 0, 63, 0, 0.5, 62.0, 0.5, 0.0));

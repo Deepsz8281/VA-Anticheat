@@ -406,6 +406,36 @@ class PredictionSimulatorTest {
         }
 
         @Test
+        @DisplayName("a mob, player or boat next to the player is SKIPPED (pushing / standing on entities)")
+        void nearbyEntity() {
+            dev.vaplus.anticheat.testutil.FakePacketEvents.install(
+                    com.github.retrooper.packetevents.manager.server.ServerVersion.V_1_21_5);
+            try {
+                nearbyEntityScenario();
+            } finally {
+                dev.vaplus.anticheat.testutil.FakePacketEvents.uninstall();
+            }
+        }
+
+        private void nearbyEntityScenario() {
+            ReplayScenario s = onStone();
+            s.settle();
+            SolidEntities entities = s.player.component(s.simulation.entitiesKey());
+            entities.spawn(77, com.github.retrooper.packetevents.protocol.entity.type.EntityTypes.ZOMBIE, 1.2, 64.0, 0.5);
+            assertEquals(PredictionSimulator.SKIP_ENTITY_NEARBY, s.move(0, 0, 0).skipReason());
+            entities.remove(77);
+            entities.spawn(78, com.github.retrooper.packetevents.protocol.entity.type.EntityTypes.OAK_BOAT, 0.5, 63.4, 0.5);
+            assertEquals(PredictionSimulator.SKIP_ENTITY_NEARBY, s.move(0, 0, 0).skipReason());
+            entities.moveTo(78, 10.5, 64.0, 0.5);
+            // items, armor stands and far entities do not matter
+            entities.spawn(79, com.github.retrooper.packetevents.protocol.entity.type.EntityTypes.ITEM, 0.6, 64.0, 0.5);
+            entities.spawn(80, com.github.retrooper.packetevents.protocol.entity.type.EntityTypes.ARMOR_STAND, 0.6, 64.0, 0.5);
+            assertEquals(0, entities.size() - 1, "only the far boat is tracked");
+            s.settle();
+            assertExplained(s.move(0, 0, 0));
+        }
+
+        @Test
         @DisplayName("a wall next to the player is SKIPPED (no wall collision model)")
         void wall() {
             ReplayScenario s = ReplayScenario.create().platform(VanillaBlocks.STONE, 63, 4)

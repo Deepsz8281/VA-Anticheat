@@ -7,6 +7,7 @@ import dev.vaplus.anticheat.check.CheckDefaults;
 import dev.vaplus.anticheat.check.CheckDescriptor;
 import dev.vaplus.anticheat.check.CheckOptions;
 import dev.vaplus.anticheat.check.CheckSettings;
+import dev.vaplus.anticheat.check.ClientTickCheck;
 import dev.vaplus.anticheat.player.PlayerData;
 import dev.vaplus.anticheat.player.state.ExemptionCause;
 import dev.vaplus.anticheat.player.state.MovementState;
@@ -33,10 +34,17 @@ import dev.vaplus.anticheat.world.BlockSight;
  * Both tests tolerate the small eye-height and float rounding errors of a normal client and run
  * through the buffer, so a single packet never flags.
  *
+ * <p>Rotations: vanilla picks the crosshair target at the start of a tick with the current mouse
+ * rotation; that rotation reaches the server with the movement packet sent <em>after</em> the
+ * interaction. The previous and current rotations are tried at once; an interaction neither explains
+ * is held until the next client tick and tried with the rotation that arrived since (a flick and a
+ * place in one frame). The pose's eye height is scaled by the {@code scale} attribute (the crawling
+ * pose is not tracked and not tried: it would widen every ray by more than a block).
+ *
  * <p>Not covered: freecam that is only used to look around (that never touches a block) and freecam
  * while gliding or swimming, whose camera pose is not modelled here. All numbers are TUNING values.
  */
-public final class FreecamCheck extends Check implements BlockCheck {
+public final class FreecamCheck extends Check implements BlockCheck, ClientTickCheck {
 
     /** Vanilla standing eye height above the feet. */
     public static final double STANDING_EYE_HEIGHT = 1.62;
@@ -71,6 +79,20 @@ public final class FreecamCheck extends Check implements BlockCheck {
 
     /** Reused look vector; owner thread only. */
     private final double[] look = new double[3];
+    /** Eye heights tried (the pose's, scaled). */
+    private final double[] eyes = new double[1];
+
+    // an interaction no sent rotation explained yet, waiting for the next one
+    private boolean pending;
+    private BlockInteraction.Kind pendingKind;
+    private int pendingBlockX;
+    private int pendingBlockY;
+    private int pendingBlockZ;
+    private double pendingCursorX;
+    private double pendingCursorY;
+    private double pendingCursorZ;
+    private final double[] pendingEyes = new double[1];
+    private String pendingDetails;
 
     public FreecamCheck(PlayerData player) {
         super(player, DESCRIPTOR);
@@ -113,38 +135,112 @@ public final class FreecamCheck extends Check implements BlockCheck {
             // Elytra/swim camera poses are not modelled; interactions are rare in both.
             return;
         }
-        double eyeHeight = pose.sneaking() ? SNEAKING_EYE_HEIGHT : STANDING_EYE_HEIGHT;
-        double eyeX = movement.x();
-        double eyeY = movement.y() + eyeHeight;
-        double eyeZ = movement.z();
-        direction(movement.yaw(), movement.pitch(), look);
+        double scale = player.attributes().scale();
+        eyes[0] = (pose.sneaking() ? SNEAKING_EYE_HEIGHT : STANDING_EYE_HEIGHT) * scale;
+        int bx = interaction.blockX();
+        int by = interaction.blockY();
+        int bz = interaction.blockZ();
+        double cx = kind == BlockInteraction.Kind.PLACE ? interaction.cursorX() : 0.0;
+        double cy = kind == BlockInteraction.Kind.PLACE ? interaction.cursorY() : 0.0;
+        double cz = kind == BlockInteraction.Kind.PLACE ? interaction.cursorZ() : 0.0;
 
-        String details = kind == BlockInteraction.Kind.PLACE
-                ? checkPlace(interaction, eyeX, eyeY, eyeZ)
-                : checkDig(interaction, eyeX, eyeY, eyeZ);
-        if (details == null) {
+        // Try current and previous rotation/position (rapid rotations during crystal PvP
+        // cause the interaction to match the previous tick's look direction, not the current one).
+        String details = tryCheck(kind, bx, by, bz, cx, cy, cz, eyes,
+                movement.yaw(), movement.pitch(), movement.x(), movement.y(), movement.z());
+        boolean matched = details == null
+                || tryCheck(kind, bx, by, bz, cx, cy, cz, eyes,
+                        movement.lastYaw(), movement.lastPitch(), movement.x(), movement.y(), movement.z()) == null
+                || tryCheck(kind, bx, by, bz, cx, cy, cz, eyes,
+                        movement.yaw(), movement.pitch(), movement.lastX(), movement.lastY(), movement.lastZ()) == null
+                || tryCheck(kind, bx, by, bz, cx, cy, cz, eyes,
+                        movement.lastYaw(), movement.lastPitch(), movement.lastX(), movement.lastY(), movement.lastZ()) == null;
+        // an older interaction still waiting did not get a newer rotation: judge it as it is
+        resolvePending();
+        if (matched) {
+            lowerBuffer();
+            return;
+        }
+        pending = true;
+        pendingKind = kind;
+        pendingBlockX = bx;
+        pendingBlockY = by;
+        pendingBlockZ = bz;
+        pendingCursorX = cx;
+        pendingCursorY = cy;
+        pendingCursorZ = cz;
+        pendingEyes[0] = eyes[0];
+        pendingDetails = details;
+    }
+
+    @Override
+    protected void onReset() {
+        pending = false;
+    }
+
+    @Override
+    public void onClientTick() {
+        resolvePending();
+    }
+
+    /** Tries the held interaction with the rotation that arrived since; flags when it still misses. */
+    private void resolvePending() {
+        if (!pending) {
+            return;
+        }
+        pending = false;
+        MovementState movement = player.movement();
+        boolean matched = movement.rotationKnown() && movement.positionKnown()
+                && (tryCheck(pendingKind, pendingBlockX, pendingBlockY, pendingBlockZ, pendingCursorX, pendingCursorY,
+                        pendingCursorZ, pendingEyes, movement.yaw(), movement.pitch(),
+                        movement.x(), movement.y(), movement.z()) == null
+                || tryCheck(pendingKind, pendingBlockX, pendingBlockY, pendingBlockZ, pendingCursorX, pendingCursorY,
+                        pendingCursorZ, pendingEyes, movement.yaw(), movement.pitch(),
+                        movement.lastX(), movement.lastY(), movement.lastZ()) == null);
+        if (matched || isExempt()) {
             lowerBuffer();
             return;
         }
         if (debugging()) {
-            debug(details + " buffer=" + VisibilityOptions.number(buffer()));
+            debug(pendingDetails + " buffer=" + VisibilityOptions.number(buffer()));
         }
         if (raiseBuffer(1.0)) {
-            violation(details);
+            violation(pendingDetails);
             resetBuffer();
         }
     }
 
+    /** @return {@code null} when one of the eye heights explains the interaction, otherwise the details */
+    private String tryCheck(BlockInteraction.Kind kind, int bx, int by, int bz, double cx, double cy, double cz,
+                            double[] eyeHeights, float yaw, float pitch, double x, double y, double z) {
+        direction(yaw, pitch, look);
+        String first = null;
+        for (double eyeHeight : eyeHeights) {
+            double eyeY = y + eyeHeight;
+            String details = kind == BlockInteraction.Kind.PLACE
+                    ? checkPlace(bx, by, bz, cx, cy, cz, x, eyeY, z)
+                    : checkDig(bx, by, bz, x, eyeY, z);
+            if (details == null) {
+                return null;
+            }
+            if (first == null) {
+                first = details;
+            }
+        }
+        return first;
+    }
+
     /** @return {@code null} when the interaction matches the look direction, otherwise the details */
-    private String checkPlace(BlockInteraction interaction, double eyeX, double eyeY, double eyeZ) {
-        double hitX = interaction.blockX() + interaction.cursorX();
-        double hitY = interaction.blockY() + interaction.cursorY();
-        double hitZ = interaction.blockZ() + interaction.cursorZ();
+    private String checkPlace(int blockX, int blockY, int blockZ, double cursorX, double cursorY, double cursorZ,
+                              double eyeX, double eyeY, double eyeZ) {
+        double hitX = blockX + cursorX;
+        double hitY = blockY + cursorY;
+        double hitZ = blockZ + cursorZ;
         double vx = hitX - eyeX;
         double vy = hitY - eyeY;
         double vz = hitZ - eyeZ;
         double distance = Math.sqrt(vx * vx + vy * vy + vz * vz);
-        String target = interaction.blockX() + "," + interaction.blockY() + "," + interaction.blockZ();
+        String target = blockX + "," + blockY + "," + blockZ;
         if (!(distance > 1.0E-6)) {
             return null;
         }
@@ -163,10 +259,7 @@ public final class FreecamCheck extends Check implements BlockCheck {
     }
 
     /** @return {@code null} when the look ray intersects the targeted block, otherwise the details */
-    private String checkDig(BlockInteraction interaction, double eyeX, double eyeY, double eyeZ) {
-        int blockX = interaction.blockX();
-        int blockY = interaction.blockY();
-        int blockZ = interaction.blockZ();
+    private String checkDig(int blockX, int blockY, int blockZ, double eyeX, double eyeY, double eyeZ) {
         double entry = BlockSight.rayBoxEntry(eyeX, eyeY, eyeZ, look[0], look[1], look[2],
                 blockX - rayTolerance, blockY - rayTolerance, blockZ - rayTolerance,
                 blockX + 1.0 + rayTolerance, blockY + 1.0 + rayTolerance, blockZ + 1.0 + rayTolerance);

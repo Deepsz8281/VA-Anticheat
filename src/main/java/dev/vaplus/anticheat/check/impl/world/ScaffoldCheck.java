@@ -1,6 +1,7 @@
 package dev.vaplus.anticheat.check.impl.world;
 
 import com.github.retrooper.packetevents.protocol.world.BlockFace;
+import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientInteractEntity;
 import dev.vaplus.anticheat.check.BlockCheck;
 import dev.vaplus.anticheat.check.Check;
 import dev.vaplus.anticheat.check.CheckCategory;
@@ -115,6 +116,8 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
     static final int HISTORY = 8;
 
     static final double AIR_WEIGHT = 1.5;
+    /** Ticks after an entity attack during which rotation-pattern signals (snap, multi, duplicate) are off. */
+    static final int COMBAT_WINDOW_TICKS = 40;
 
     public static final CheckDescriptor DESCRIPTOR = CheckDescriptor.builder("scaffold", CheckCategory.WORLD)
             .displayName("Scaffold")
@@ -179,6 +182,7 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
     private long rotationCount;
     private long snapConsumed = -1L;
     private long lastPlaceTick = Long.MIN_VALUE / 2;
+    private long lastAttackTick = Long.MIN_VALUE / 2;
 
     public ScaffoldCheck(PlayerData player, ComponentKey<WorldMirror> worldKey) {
         super(player, DESCRIPTOR);
@@ -221,7 +225,21 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
                 .PLAYER_BLOCK_PLACEMENT) {
             onPlaceFaceId(new com.github.retrooper.packetevents.wrapper.play.client
                     .WrapperPlayClientPlayerBlockPlacement(event).getFaceId());
+        } else if (event.getPacketType() == com.github.retrooper.packetevents.protocol.packettype.PacketType.Play
+                .Client.INTERACT_ENTITY
+                && new WrapperPlayClientInteractEntity(event).getAction()
+                == WrapperPlayClientInteractEntity.InteractAction.ATTACK) {
+            onAttack();
         }
+    }
+
+    /** Crystal PvP: flicking down to place and back up to hit is a human pattern, not a silent rotation. */
+    void onAttack() {
+        lastAttackTick = player.clientTicks();
+    }
+
+    private boolean inCombat() {
+        return player.clientTicks() - lastAttackTick <= COMBAT_WINDOW_TICKS;
     }
 
     /** Raw face id of a placement (invalid-face). */
@@ -237,7 +255,7 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
                 && interaction.blockZ() == tickPlaceZ && interaction.face() == tickPlaceFace
                 && interaction.cursorX() == tickCursorX && interaction.cursorY() == tickCursorY
                 && interaction.cursorZ() == tickCursorZ;
-        if (checkMulti && placedThisTick && !same && player.tickEndMode() && !isExempt()) {
+        if (checkMulti && placedThisTick && !same && player.tickEndMode() && !isExempt() && !inCombat()) {
             flag(2.0, "signal=multi target=" + interaction.blockX() + "," + interaction.blockY() + ","
                     + interaction.blockZ() + " previous=" + tickPlaceX + "," + tickPlaceY + "," + tickPlaceZ);
         }
@@ -256,7 +274,8 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
         placeAwaitingRotation = false;
         float previous = lastPlacedYawDelta;
         lastPlacedYawDelta = delta;
-        if (!checkDuplicateRotation || isExempt() || player.vehicle().inVehicle() || Float.isNaN(previous)) {
+        if (!checkDuplicateRotation || isExempt() || player.vehicle().inVehicle() || Float.isNaN(previous)
+                || inCombat()) {
             return;
         }
         if (delta > DUPLICATE_MIN_YAW && Math.abs(delta - previous) < DUPLICATE_EPSILON) {
@@ -272,6 +291,7 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
     protected void onReset() {
         pendingCount = 0;
         historySize = 0;
+        lastAttackTick = Long.MIN_VALUE / 2;
         java.util.Arrays.fill(ownPlacedTick, Long.MIN_VALUE / 2);
     }
 
@@ -585,7 +605,7 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
     }
 
     private void snap(long tick) {
-        if (historySize < 3 || isExempt()) {
+        if (historySize < 3 || isExempt() || inCombat()) {
             return;
         }
         int now = at(0);
