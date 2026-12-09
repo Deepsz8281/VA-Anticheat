@@ -21,7 +21,7 @@
         -->
         <java.release>21</java.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <paper.api.version>1.21.1-R0.1-SNAPSHOT</paper.api.version>
+        <paper.api.version>26.3.build.273-stable</paper.api.version>
         <packetevents.version>2.14.0</packetevents.version>
         <junit.version>5.11.4</junit.version>
         <!-- Developer build switch, see the "dev" profile. -->
