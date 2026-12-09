@@ -22,7 +22,7 @@
         <java.release>21</java.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <paper.api.version>1.21.1-R0.1-SNAPSHOT</paper.api.version>
-        <packetevents.version>2.14.0</packetevents.version>
+        <packetevents.version>2.15.0</packetevents.version>
         <junit.version>5.11.4</junit.version>
         <!-- Developer build switch, see the "dev" profile. -->
         <vaplus.dev>false</vaplus.dev>
@@ -98,7 +98,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
-                <version>3.13.0</version>
+                <version>3.16.0</version>
                 <configuration>
                     <release>${java.release}</release>
                     <compilerArgs>
@@ -109,7 +109,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.5.2</version>
+                <version>3.6.1</version>
                 <configuration>
                     <!-- PacketEvents 2.14 item mappings need Adventure 4.26.1 at test runtime.
                          Keep compilation on Paper 1.21.1's API; no added jars are packaged. -->
@@ -135,12 +135,12 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
-                <version>3.4.2</version>
+                <version>3.5.1</version>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-resources-plugin</artifactId>
-                <version>3.3.1</version>
+                <version>3.5.0</version>
             </plugin>
         </plugins>
     </build>
