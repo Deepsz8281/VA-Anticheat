@@ -1,7 +1,9 @@
 target/
+/apache-maven-*-bin/
 *.iml
 .idea/
 .vscode/
 .agent-work/
 .court/
 .freebuff/
+__pycache__/

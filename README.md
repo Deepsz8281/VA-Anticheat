@@ -8,7 +8,7 @@ Built on [PacketEvents](https://github.com/retrooper/packetevents).
 ## Features
 
 - **Movement simulation** that replays vanilla physics per tick and flags what no legal input explains
-- **70 checks** in five categories, each with its own buffer, VL decay and punishment profile
+- **71 checks** in five categories, with per-check settings
 - **Anti health indicator**: hides health, absorption, armor values, equipment details and game modes of other
   entities from cheat clients
 - **Anti ESP / anti freecam**: players behind walls and buried containers stay hidden from the client
@@ -23,7 +23,7 @@ Built on [PacketEvents](https://github.com/retrooper/packetevents).
 | Category | Checks |
 |---|---|
 | Movement | Speed, Fly, Prediction, NoFall, Step, HighJump, FastLadder, Spider, Jesus, Phase, NoSlow, Sprint, Velocity, Elytra, Vehicle, NoWeb, EntitySpeed, SafeWalk, AntiHunger |
-| Combat | Reach, Hitbox, Killaura, Aim, SilentRotation, Triggerbot, Autoclicker, Criticals, Mace, ThroughWall, ESP, Interact, Baritone, Backtrack, KeepSprint, AutoPot, CrystalAura, InteractReach |
+| Combat | Reach, Hitbox, Killaura, KillAura Model, Aim, SilentRotation, Triggerbot, Autoclicker, Criticals, Mace, ThroughWall, ESP, Interact, Baritone, Backtrack, KeepSprint, AutoPot, CrystalAura, InteractReach |
 | Packet | BadPackets, Timer, Blink, Post, Crasher, MultiActions, PacketOrder, Chat, ClientBrand, ClientMods, PingSpoof, AntiAFK, NoRotate |
 | World | Scaffold, Nuker, BlockReach, Breaking, FastBreak, FastPlace, FastUse, GhostHand, Freecam, FreecamPattern, FreecamBait, Xray, AutoFish, Tower |
 | Inventory | InventoryMove, ChestStealer, AutoArmor, AutoTotem, AutoTool, InventoryManager |
@@ -35,6 +35,8 @@ never set back or punish. Watch them with `/ac metrics <check>` on your server a
 `log-only` once the false-positive rate is acceptable. Shipped in shadow mode: NoWeb, EntitySpeed,
 SafeWalk, AntiHunger, Backtrack, KeepSprint, AutoPot, CrystalAura, InteractReach, PingSpoof,
 AntiAFK, NoRotate, AutoFish, Tower, AutoTotem, AutoTool, InventoryManager.
+
+The experimental [KillAura model](docs/KILLAURA-MODEL.md) is opt-in and only runs in shadow mode.
 
 ClientMods kicks only when a blocked plugin channel is registered. A match on the client brand
 alone is flagged without a kick, because brand patterns match anywhere in the brand; set

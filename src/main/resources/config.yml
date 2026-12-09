@@ -535,6 +535,13 @@ checks:
       check-cooldown-timing: true
       timing-window: 10
       timing-min-exact: 8
+  killaura-model:
+    # Experimental similarity to recorded KillAura patterns; opt in for review, not enforcement.
+    enabled: false
+    profile: alerts-only
+    options:
+      # This check only runs in shadow mode; setting this to false turns off scoring.
+      log-only: true
   autoclicker:
     enabled: true
     buffer:

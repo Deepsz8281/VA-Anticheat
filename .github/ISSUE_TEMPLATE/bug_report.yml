@@ -1,0 +1,83 @@
+name: Bug report or false positive
+description: Report a crash, a wrong flag (false positive) or a detection that does not work.
+title: '[Bug] '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. A wrong flag is easiest to reproduce with the exact check id and the
+        per-check `options` from your `config.yml`. Run experimental checks with `log-only: true`
+        while you tune them — see the [check reference](https://github.com/Deepsz8281/VA-Anticheat/blob/main/docs/CHECKS.md).
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What happened?
+      options:
+        - False positive (a check flagged legitimate play)
+        - Detection gap (a cheat was not flagged)
+        - Crash or error
+        - Something else
+    validations:
+      required: true
+
+  - type: input
+    id: server
+    attributes:
+      label: Server software and version
+      placeholder: Paper 1.21.8 build 123 / Purpur / Folia
+    validations:
+      required: true
+
+  - type: input
+    id: plugin-version
+    attributes:
+      label: VA+ version
+      placeholder: 0.1.0-SNAPSHOT (or the release tag)
+    validations:
+      required: true
+
+  - type: input
+    id: check
+    attributes:
+      label: Check id
+      description: The id shown in the alert or in `/ac info`, or "unknown".
+      placeholder: speed, reach, timer, ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant config
+      description: The `checks.<id>` section (buffer, options, log-only) and the global settings that matter.
+      render: yaml
+    validations:
+      required: false
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: What did the player do?
+      description: Movement, item use, combat, latency, client mods — whatever is needed to reproduce it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or debug output
+      description: Server log lines, `/ac debug <check>` output and the exact alert text.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I am running the newest release or the current `main`.
+          required: true
+        - label: I searched the existing issues for the same problem.
+          required: true

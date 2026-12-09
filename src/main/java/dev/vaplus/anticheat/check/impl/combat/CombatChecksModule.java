@@ -59,6 +59,7 @@ public final class CombatChecksModule implements AnticheatModule {
                 player -> new KeepSprintCheck(player, tracked, world, simulation.velocityKey()));
         context.registerCheck(AutoPotCheck.DESCRIPTOR, AutoPotCheck::new);
         context.registerCheck(CrystalAuraCheck.DESCRIPTOR, CrystalAuraCheck::new);
+        context.registerCheck(KillauraModelCheck.DESCRIPTOR, player -> new KillauraModelCheck(player, tracked));
     }
 
     /** Descriptors in registration order (tests, diagnostics). */
@@ -68,6 +69,6 @@ public final class CombatChecksModule implements AnticheatModule {
                 CriticalsCheck.DESCRIPTOR, MaceCheck.DESCRIPTOR, AimCheck.DESCRIPTOR,
                 SilentRotationCheck.DESCRIPTOR, InteractCheck.DESCRIPTOR, BaritoneCheck.DESCRIPTOR,
                 KeepSprintCheck.DESCRIPTOR, AutoPotCheck.DESCRIPTOR, CrystalAuraCheck.DESCRIPTOR,
-                InteractReachCheck.DESCRIPTOR};
+                InteractReachCheck.DESCRIPTOR, KillauraModelCheck.DESCRIPTOR};
     }
 }

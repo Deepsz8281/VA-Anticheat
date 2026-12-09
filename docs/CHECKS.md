@@ -1,6 +1,6 @@
 # Checks
 
-VA+ has 70 checks in five categories. The **id** is the key under `checks:` in `config.yml` and the
+VA+ has 71 checks in five categories. The **id** is the key under `checks:` in `config.yml` and the
 name used by `/ac debug`.
 
 Checks marked *experimental* are heuristic. Their alerts use the `alert-experimental` message, so
@@ -45,6 +45,7 @@ Default profile `combat`. Combat checks only judge targets the server actually s
 | `reach` | Reach | Attacks from beyond vanilla reach (lag-compensated; held ping markers are judged against the whole history) | |
 | `hitbox` | Hitbox | Hits whose target box the look ray does not touch (hitbox expansion such as Meteor's Hitboxes, also when most hits land normally) | experimental, 1.21.2+ |
 | `killaura` | Killaura | Attacks outside the look direction, while using items, in GUIs or without swing | experimental |
+| `killaura-model` | KillAura Model | [Similarity to recorded KillAura aim and timing patterns](KILLAURA-MODEL.md) | experimental, opt-in, log-only |
 | `aim` | Aim | Rotations off the mouse grid, locked on the hitbox centre or snapping back | experimental |
 | `silentrotation` | SilentRotation | Sent rotations that differ from the camera | experimental, movement signal 1.21.2+ |
 | `triggerbot` | Triggerbot | Attacks the instant the crosshair reaches a target | experimental |

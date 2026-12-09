@@ -3,6 +3,7 @@ package dev.vaplus.anticheat.config;
 import dev.vaplus.anticheat.check.CheckCategory;
 import dev.vaplus.anticheat.check.CheckDescriptor;
 import dev.vaplus.anticheat.check.CheckSettings;
+import dev.vaplus.anticheat.check.impl.combat.KillauraModelCheck;
 import dev.vaplus.anticheat.testutil.Configs;
 import dev.vaplus.anticheat.violation.ActionThreshold;
 import dev.vaplus.anticheat.violation.ViolationAction;
@@ -68,7 +69,7 @@ class SettingsParserTest {
             assertFalse(settings.actions().isEmpty(), category + " must get its category profile");
         }
         assertEquals(List.of(), snapshot.warnings());
-        // The bundled checks: section only configures registered checks (movement and visibility).
+        // The bundled checks: section only configures registered checks.
         List<CheckDescriptor> configured = new java.util.ArrayList<>(List.of(
                 dev.vaplus.anticheat.check.impl.movement.SpeedCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.movement.FlyCheck.DESCRIPTOR,
@@ -80,6 +81,7 @@ class SettingsParserTest {
                 dev.vaplus.anticheat.check.impl.combat.ReachCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.combat.ThroughWallCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.combat.KillauraCheck.DESCRIPTOR,
+                KillauraModelCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.combat.AutoclickerCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.combat.TriggerbotCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.combat.HitboxCheck.DESCRIPTOR,
@@ -91,6 +93,11 @@ class SettingsParserTest {
                 dev.vaplus.anticheat.check.impl.world.FastPlaceCheck.DESCRIPTOR));
         configured.addAll(dev.vaplus.anticheat.testutil.ConfiguredChecks.ROUND_8);
         assertEquals(List.of(), snapshot.unknownCheckIds(configured));
+        CheckSettings learned = snapshot.resolve(KillauraModelCheck.DESCRIPTOR);
+        assertFalse(learned.enabled());
+        assertTrue(learned.options().getBoolean("log-only", false));
+        assertTrue(learned.actions().isEmpty());
+        assertEquals(List.of(), snapshot.warnings());
     }
 
     @Test
