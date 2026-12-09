@@ -23,7 +23,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <paper.api.version>1.21.1-R0.1-SNAPSHOT</paper.api.version>
         <packetevents.version>2.14.0</packetevents.version>
-        <junit.version>5.11.4</junit.version>
+        <junit.version>6.1.3</junit.version>
         <!-- Developer build switch, see the "dev" profile. -->
         <vaplus.dev>false</vaplus.dev>
         <vaplus.jarSuffix></vaplus.jarSuffix>
