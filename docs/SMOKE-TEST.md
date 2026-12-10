@@ -19,7 +19,7 @@ Expected at enable:
 
 ```
 [...] [VAPlus] Server platform: Paper (git-Paper-... (MC: 1.21.x))
-[...] [VAPlus] Enabled with 71 checks.
+[...] [VAPlus] Enabled with 72 checks.
 ```
 
 The count in this line must match the number of configured check sections in `config.yml`.

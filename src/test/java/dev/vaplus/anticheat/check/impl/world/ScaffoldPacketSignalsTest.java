@@ -5,29 +5,41 @@ import com.github.retrooper.packetevents.protocol.world.BlockFace;
 import dev.vaplus.anticheat.movement.LookChange;
 import dev.vaplus.anticheat.player.PlayerData;
 import dev.vaplus.anticheat.simulation.SimulationModule;
+import dev.vaplus.anticheat.testutil.RecordingDebugSink;
 import dev.vaplus.anticheat.testutil.TestContexts;
+import dev.vaplus.anticheat.world.mirror.BlockPos;
 import dev.vaplus.anticheat.world.mirror.BlockStateResolver;
+import dev.vaplus.anticheat.world.mirror.VanillaBlocks;
+import dev.vaplus.anticheat.world.mirror.WorldMirror;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Scaffold: Grim InvalidPlaceFace, MultiPlace and DuplicateRotPlace")
 class ScaffoldPacketSignalsTest {
 
     private final SimulationModule simulation = new SimulationModule(BlockStateResolver.NONE);
+    private final RecordingDebugSink debug = new RecordingDebugSink("scaffold");
     private final TestContexts.Harness harness = TestContexts.builder()
             .module(simulation)
             .module(new VisibilityChecksModule(simulation))
+            .debug(debug)
             .build();
     private final PlayerData player = harness.newPlayer();
     private final ScaffoldCheck check = player.checks().get(ScaffoldCheck.class);
+    private final WorldMirror world = player.component(simulation.worldMirrorKey());
     private float yaw;
 
     ScaffoldPacketSignalsTest() {
         player.enableTickEndMode();
         player.movement().applyPosition(0.5, 64.0, 0.5);
+        player.movement().applyPosition(0.5, 64.0, 0.5);
+        for (int x = 0; x <= 2; x++) {
+            world.setBlock(new BlockPos(x, 63, 0), VanillaBlocks.STONE);
+        }
     }
 
     private boolean flagged(String signal) {
@@ -35,10 +47,12 @@ class ScaffoldPacketSignalsTest {
                 .anyMatch(a -> a.check() == check && a.details().startsWith("signal=" + signal));
     }
 
-    private void place(int x, float cursorY) {
-        // unknown blocks: only the packet-level signals judge
-        player.interaction().assignPlace(x, 63, 5, BlockFace.UP, 0.5f, cursorY, 0.5f, InteractionHand.MAIN_HAND,
-                0, false, 0L);
+    private void place(int x) {
+        place(x, 0.5f, InteractionHand.MAIN_HAND);
+    }
+
+    private void place(int x, float cursorX, InteractionHand hand) {
+        player.interaction().assignPlace(x, 63, 0, BlockFace.UP, cursorX, 1f, 0.5f, hand, 0, false, 0L);
         player.checks().dispatchInteraction(player.interaction());
     }
 
@@ -59,37 +73,71 @@ class ScaffoldPacketSignalsTest {
     }
 
     @Test
-    @DisplayName("multi: the same hit twice in a tick is vanilla, different blocks in one tick flag")
+    @DisplayName("multi: confirmed different same-hand targets score at most once per tick")
     void multi() {
         for (int i = 0; i < 3; i++) {
-            place(0, 1f);
-            place(0, 1f);
+            place(0);
+            place(0);
             player.onClientTick();
         }
-        assertEquals(0, check.violationCount());
-        for (int i = 0; i < 2; i++) {
-            place(0, 1f);
-            place(1, 1f);
-            player.onClientTick();
-        }
+        assertEquals(0.0, check.buffer());
+
+        place(0);
+        place(1);
+        assertEquals(2.0, check.buffer());
+        place(2);
+        assertEquals(0, check.violationCount(), "a second difference in one tick is not independent evidence");
+        player.onClientTick();
+        place(0);
+        place(1);
         assertTrue(flagged("multi"), harness.alerts.alerts()::toString);
     }
 
     @Test
-    @DisplayName("duplicate-rotation: varying turns pass, the exact same turn after every placement flags")
+    void offhandFallbackAndCursorOnlyChangesDoNotScore() {
+        for (int i = 0; i < 8; i++) {
+            place(0);
+            place(0, 0.65f, InteractionHand.MAIN_HAND);
+            place(1, 0.5f, InteractionHand.OFF_HAND);
+            player.onClientTick();
+        }
+        assertTrue(debug.saw("signal=multi"));
+        assertEquals(0.0, check.buffer());
+        assertEquals(0, check.violationCount());
+    }
+
+    @Test
+    void unknownOrPendingTargetsDoNotScore() {
+        world.pending().markBlock(3, 63, 0);
+        for (int i = 0; i < 8; i++) {
+            place(0);
+            place(7); // not mirrored
+            player.onClientTick();
+            place(0);
+            place(2); // mirrored, but adjacent to a pending block change
+            player.onClientTick();
+        }
+        assertEquals(0.0, check.buffer());
+        assertEquals(0, check.violationCount());
+    }
+
+    @Test
+    @DisplayName("duplicate-rotation: repeated turns appear in debug, but never add evidence")
     void duplicateRotation() {
         float[] human = {12.3f, 9.8f, 14.1f, 11.7f, 10.2f, 13.6f};
         for (float delta : human) {
-            place(0, 1f);
+            place(0);
             turn(delta);
             player.onClientTick();
         }
-        assertEquals(0, check.violationCount());
+        assertFalse(debug.saw("signal=duplicate-rotation"));
         for (int i = 0; i < 12; i++) {
-            place(0, 1f);
+            place(0);
             turn(i % 2 == 0 ? 45f : -45f);
             player.onClientTick();
         }
-        assertTrue(flagged("duplicate-rotation"), harness.alerts.alerts()::toString);
+        assertTrue(debug.saw("signal=duplicate-rotation (diagnostic only)"));
+        assertEquals(0.0, check.buffer());
+        assertEquals(0, check.violationCount());
     }
 }

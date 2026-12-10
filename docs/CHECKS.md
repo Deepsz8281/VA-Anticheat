@@ -1,6 +1,6 @@
 # Checks
 
-VA+ has 71 checks in five categories. The **id** is the key under `checks:` in `config.yml` and the
+VA+ has 72 checks in five categories. The **id** is the key under `checks:` in `config.yml` and the
 name used by `/ac debug`.
 
 Checks marked *experimental* are heuristic. Their alerts use the `alert-experimental` message, so
@@ -18,7 +18,7 @@ Default profile `movement`. Movement checks can set the player back.
 |---|---|---|---|
 | `speed` | Speed | Horizontal movement faster than the simulation or the physical limit allows | Limit signal 1.21.2+ |
 | `fly` | Fly | Vertical movement the movement simulation cannot explain (fly, glide, fast fall) | |
-| `prediction` | Prediction | Sustained position error the engine cannot explain | experimental |
+| `prediction` | Prediction | Fresh growth in cumulative position error beyond the engine's accumulated uncertainty | experimental; a stale residual does not count again |
 | `nofall` | NoFall | On-ground claims that contradict the simulated ground state; a spoof that cancels fall damage flags at once | |
 | `step` | Step | Rising more than step height or jump velocity in one tick | |
 | `fastladder` | FastLadder | Climbing ladders, vines or scaffolding faster than vanilla | |
@@ -38,7 +38,7 @@ Default profile `movement`. Movement checks can set the player back.
 
 ## Combat
 
-Default profile `combat`. Combat checks only judge targets the server actually sent to the player.
+Default profile `combat`. Packet-based combat checks only judge targets the server actually sent to the player.
 
 | Id | Name | Detects | Notes |
 |---|---|---|---|
@@ -55,12 +55,22 @@ Default profile `combat`. Combat checks only judge targets the server actually s
 | `interact` | Interact | Interacting with the own entity, hit points outside the target, several hit points per tick | |
 | `baritone` | Baritone | Bot-like pitch-only rotations off the mouse grid | experimental |
 | `through-wall` | ThroughWall | Hits on players fully behind opaque blocks | experimental |
+| `cobweb-cover` | CobwebCover | Direct attacks blocked by full cobweb cover | on by default; server rule, not proof of cheating; alerts and logs without combat mitigation |
 | `esp` | ESP | Keeps aiming at players hidden behind blocks | experimental |
 | `backtrack` | Backtrack | Round trip that rises only while fighting (backtrack, combat fake lag) | experimental, log-only by default |
 | `keepsprint` | KeepSprint | No x0.6 slowdown after a full-strength sprint hit on a player | experimental, log-only by default, 1.21.2+ |
 | `autopot` | AutoPot | Silent look-down throws: the pitch snaps to the feet for an item use and snaps back (auto potion, auto soup) | experimental, log-only by default |
-| `crystalaura` | CrystalAura | End crystals broken the instant they appear, several times in a row | experimental, log-only by default |
+| `crystalaura` | CrystalAura | Repeated instant crystal attacks and clean placement/break cycles on the same base | experimental, log-only by default; the loop requires log-only and client tick ends (1.21.2+) |
 | `interactreach` | InteractReach | Right-clicking entities (vehicles, villagers, armor stands) beyond the entity interaction range | experimental, log-only by default |
+
+**CrystalAura diagnostics:** `/ac debug crystalaura <player>` distinguishes `spawn-reaction` from
+`place-break-loop`. The latter covers automation such as
+[Argon's AutoCrystal](https://github.com/LvStrnggg/argon/blob/738e75f0623581ffbbc116656835352f8df9eb22/src/main/java/dev/lvstrng/argon/module/modules/combat/AutoCrystal.java):
+it pairs a main-hand block use with a crystal spawn at that base and looks for both fast attacks
+after spawn receipt and fast replacements after removal receipt. Normal action swings are allowed;
+extra clicks, mismatched crystals and timing gaps break the chain. It does not use ping or CPS alone.
+The packet match does not prove who placed a crystal, and skilled manual Crystal PvP can look
+similar. The new signal is for observation only, not proof of a cheat or a client fingerprint.
 
 ## Packet
 
@@ -68,7 +78,7 @@ Default profile `packet`.
 
 | Id | Name | Detects | Notes |
 |---|---|---|---|
-| `badpackets` | BadPackets | Impossible or duplicate packets: rotations, cursors, dig and prediction sequences, duplicate slot/sprint/sneak/input, missing position reminders, fake flight, spectate, respawn, keep-alive and entity-action abuse, position starvation, duplicate looks and yaw wraps (Grim A-Z and Aim equivalents, see config) | some signals 1.21.2+ |
+| `badpackets` | BadPackets | Invalid or duplicate packets, including block sequences and inconsistent resource-pack replies (see config for all signals) | some signals 1.21.2+; pre-use movement re-syncs and server-forced slot changes are accounted for |
 | `timer` | Timer | Client ticks faster or slower than real time, several movement packets per tick, banking time by withholding pings | tick order and negative 1.21.2+; the pre-use position re-sync and teleport answers are not counted as extra movement |
 | `blink` | Blink | Movement packets held back and released in a burst | experimental |
 | `post` | Post | Attacks and interactions sent after the movement packet of the same tick | experimental, 1.21.2+ |
@@ -76,11 +86,24 @@ Default profile `packet`.
 | `chat` | Chat | Blank suggestion requests, untrimmed or slash chat messages, chatting while moving or with hidden chat | moving 1.21.2+ |
 | `clientbrand` | ClientBrand | Blocked (configurable) or malformed client brands | |
 | `clientmods` | ClientMods | Cheat clients and forbidden mods announced by brand or registered plugin channels (Wurst, Meteor, LiquidBounce, Aristois, Impact, Future, Inertia, Sigma, RusherHack, World Downloader, Baritone, Freecam, X-Ray); a channel match kicks with a "remove this mod" message, a brand-only match is flagged without a kick unless `kick-on-brand: true` (brand patterns are substrings); flags a faked vanilla brand | |
-| `packetorder` | PacketOrder | Packets in an order the vanilla client tick cannot produce, out-of-order marker answers, chunk batch acknowledgements at the wrong time | experimental, tick-end signal 1.21.2+ (the pre-use position re-sync is not treated as the tick's movement); buffer decays on clean ticks |
+| `packetorder` | PacketOrder | Contradictory action order, skipped marker answers and chunk acknowledgements without an outstanding batch | experimental; timing rules score at most once per observed tick (1.21.2+); slot timing is debug only |
 | `pingspoof` | PingSpoof | Keep-alive and ping-marker round trips that disagree (fake ping, held transactions) | experimental, log-only by default |
 | `antiafk` | AntiAFK | Swings, jumps or spins repeated with clock precision (AFK bots) | experimental, log-only by default |
 | `norotate` | NoRotate | Answering a server teleport with the old rotation instead of the teleport's | log-only by default |
 | `crasher` | Crasher | Packets that can only lag or crash the server (they are dropped): floods, oversized packets, invalid clicks, books, positions beyond the world limit, creative packets outside creative, lectern clicks, negative sequences, bundle indexes, long anvil names | |
+
+**Argon-related BadPackets signals** require matching client and server protocol numbers:
+
+- `signal=anchor-sequence`: a zero-sequence main-hand use on a confirmed respawn anchor after a
+  positive sequence. A pending or unknown anchor cannot produce this label. The sample is not
+  counted again as a generic `sequence` violation.
+- `signal=pack-spoof`: an accept/load pair using the player's UUID, which must not match any pack ID
+  offered in configuration or play. The server must have observed offer history since login and
+  recently sent a play offer with no matching reply. Reports at most once per connection.
+
+These patterns came from an Argon source review, not a live packet capture. They identify packet
+behavior, not a specific client. PacketOrder likewise uses actual sent chunk batches rather than
+pong timing and preserves the context of two-hand fallback across a pre-use movement re-sync.
 
 ## World
 
@@ -88,7 +111,7 @@ Default profile `world`.
 
 | Id | Name | Detects | Notes |
 |---|---|---|---|
-| `scaffold` | Scaffold | Placements against faces the eye cannot see, silent rotations while bridging, invalid faces, several placements per tick, repeated rotations | experimental |
+| `scaffold` | Scaffold | Invalid faces, implausible face/cursor/reach geometry, confirmed air clicks and different confirmed targets or faces with the same hand in one observed tick | experimental; geometry needs known eye history and stable world/attributes; `ray`, `snap` and `duplicate-rotation` are debug only |
 | `breaking` | Breaking | Digging air or liquids, invalid faces, without swing, hidden faces, crafted aborts | |
 | `blockreach` | BlockReach | Digging blocks beyond the interaction range | |
 | `nuker` | Nuker | Several blocks per tick or blocks outside the crosshair | Multi signal 1.21.2+ |
@@ -113,7 +136,7 @@ Default profile `inventory`.
 | `cheststealer` | ChestStealer | Emptying containers inhumanly fast or evenly | experimental |
 | `autoarmor` | AutoArmor | Superhuman armor, totem and offhand handling | experimental |
 | `autototem` | AutoTotem | Repeated rapid totem equips with consistent delays | experimental, log-only by default |
-| `autotool` | AutoTool | Hotbar switches timed by attacks or block breaking (AutoTool, AutoWeapon, silent swap) | experimental, 1.21.2+, log-only by default |
+| `autotool` | AutoTool | A known hotbar slot switch, attack or dig start, and return to the original slot in one observed tick | experimental, 1.21.2+, log-only by default; `same-tick` is debug only |
 | `inventorymanager` | InventoryManager | Sorting or cleaning the own inventory in bursts or a machine-even cadence | experimental, log-only by default |
 
 ## Not a check: protections
@@ -125,5 +148,6 @@ Default profile `inventory`.
 | Anti ESP: players | `checks.esp.options.hide-players` | Parks players the viewer cannot see far away on its client, so ESP, tracers and freecam show nothing (1.21.2+ server and client; a riding viewer looks from its vehicle; never spectators, passengers, glowing or players within `hide-min-distance`) |
 | Anti ESP: containers | `checks.xray.options.hide-containers` | Sends roofed chests, barrels, shulker boxes, ender chests, spawners, hoppers, droppers and dispensers as a fake block until the viewer could see them; always real within `container-safe-distance` |
 | Crasher | `checks.crasher` | Drops crash and lag packets before the server handles them |
-| Combat mitigation | `mitigation.combat` | Drops a player's attacks for a moment after a combat violation at or above `min-vl` (not in shadow mode); the checks keep judging them |
+| Combat mitigation | `mitigation.combat` | Drops a player's attacks for a moment after an eligible combat violation at or above `min-vl` (not CobwebCover or shadow flags); the checks keep judging them |
+| Cobweb melee cover | `combat-rules.block-attacks-through-cobwebs` | Cancels player melee and sweep hits when intervening cobwebs fully cover the target hitbox. Allows visible edges and skips unverifiable cover without loading chunks or reading other regions. Direct attempts flag once via `cobweb-cover`; damage-only paths and sweep hits do not flag. On by default, with no default punishment. |
 | Replay recording | `-Dvaplus.record=<file>` | Records movement, attacks, block interactions and server block changes for the replay harness |

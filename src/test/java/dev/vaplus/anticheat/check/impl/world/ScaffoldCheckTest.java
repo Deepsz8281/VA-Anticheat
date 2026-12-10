@@ -5,6 +5,7 @@ import com.github.retrooper.packetevents.protocol.player.InteractionHand;
 import com.github.retrooper.packetevents.protocol.world.BlockFace;
 import dev.vaplus.anticheat.player.PlayerData;
 import dev.vaplus.anticheat.simulation.SimulationModule;
+import dev.vaplus.anticheat.testutil.RecordingDebugSink;
 import dev.vaplus.anticheat.testutil.TestContexts;
 import dev.vaplus.anticheat.world.mirror.BlockKey;
 import dev.vaplus.anticheat.world.mirror.BlockPos;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ScaffoldCheckTest {
 
     private static final class Fixture {
+        final RecordingDebugSink debug = new RecordingDebugSink("scaffold");
         final TestContexts.Harness harness;
         final PlayerData player;
         final WorldMirror world;
@@ -30,7 +32,8 @@ class ScaffoldCheckTest {
         /** Player standing at (0.5, 64, 0.5) on a stone block at (0, 63, 0); stone at (1, 63, 0). */
         Fixture() {
             SimulationModule simulation = new SimulationModule(BlockStateResolver.NONE);
-            harness = TestContexts.builder().module(simulation).module(new VisibilityChecksModule(simulation)).build();
+            harness = TestContexts.builder().module(simulation).module(new VisibilityChecksModule(simulation))
+                    .debug(debug).build();
             player = harness.newPlayer();
             world = player.component(simulation.worldMirrorKey());
             set(0, 63, 0, VanillaBlocks.STONE);
@@ -141,9 +144,9 @@ class ScaffoldCheckTest {
         // a non-full-cube block is not judged by the geometric signals
         f.set(1, 63, 0, VanillaBlocks.WHITE_CARPET);
         f.place(1, 63, 0, BlockFace.EAST, 0.5f, 0.5f, 0.5f);
-        // pending block change
+        // a neighboring block is changing; the client may still be picking against another state
         f.set(1, 63, 0, VanillaBlocks.STONE);
-        f.world.pending().markBlock(1, 63, 0);
+        f.world.pending().markBlock(2, 64, 0);
         f.place(1, 63, 0, BlockFace.EAST, 0.5f, 0.5f, 0.5f);
         // inside-block placement
         f.player.interaction().assignPlace(0, 63, 0, BlockFace.DOWN, 0.5f, 0.5f, 0.5f,
@@ -156,6 +159,29 @@ class ScaffoldCheckTest {
         }
         assertEquals(0.0, f.check.buffer());
         assertEquals(0, f.check.violationCount());
+    }
+
+    @Test
+    void geometryRequiresTwoKnownPositionsAndConfirmedVanillaScale() {
+        Fixture f = new Fixture();
+        f.player.movement().invalidatePosition();
+        f.at(0.5, 64.0, 0.5);
+        f.place(1, 63, 0, BlockFace.EAST, 1.0f, 0.5f, 0.5f);
+        assertEquals(0.0, f.check.buffer(), "one sample is not eye history");
+
+        f.at(0.5, 64.0, 0.5);
+        f.player.attributes().beginPending();
+        f.place(1, 63, 0, BlockFace.EAST, 1.0f, 0.5f, 0.5f);
+        assertEquals(0.0, f.check.buffer(), "a pending scale or reach update is not settled");
+
+        f.player.attributes().endPending();
+        f.player.attributes().scale(2.0);
+        f.place(1, 63, 0, BlockFace.EAST, 1.0f, 0.5f, 0.5f);
+        assertEquals(0.0, f.check.buffer(), "scaled eye positions are not modeled here");
+
+        f.player.attributes().scale(1.0);
+        f.place(1, 63, 0, BlockFace.EAST, 1.0f, 0.5f, 0.5f);
+        assertEquals(1.0, f.check.buffer());
     }
 
     /** Rotation that looks from the standing eye at (0.5, 64, 0.5) to an absolute point. */
@@ -175,7 +201,7 @@ class ScaffoldCheckTest {
     }
 
     @Test
-    @DisplayName("ray: looking at the hit point is legit, placing while looking straight ahead flags")
+    @DisplayName("ray: a look-ray miss is visible in debug and never scores")
     void ray() {
         Fixture f = new Fixture();
         float[] look = lookAt(1.5, 64.0, 0.5);
@@ -185,7 +211,7 @@ class ScaffoldCheckTest {
             f.place(1, 63, 0, BlockFace.UP, 0.5f, 1.0f, 0.5f);
             f.player.onClientTick();
         }
-        assertEquals(0, f.check.violationCount(), () -> "alerts: " + f.harness.alerts.alerts());
+        assertFalse(f.debug.saw("signal=ray"));
 
         // Scaffold without rotations: the camera looks at the horizon (east, away from the block's top).
         f.player.movement().applyRotation(-90f, 0f);
@@ -194,7 +220,9 @@ class ScaffoldCheckTest {
             f.place(1, 63, 0, BlockFace.UP, 0.5f, 1.0f, 0.5f);
             f.player.onClientTick();
         }
-        assertTrue(f.check.violationCount() >= 1, () -> "alerts: " + f.harness.alerts.alerts());
+        assertTrue(f.debug.saw("signal=ray (diagnostic only)"));
+        assertEquals(0.0, f.check.buffer());
+        assertEquals(0, f.check.violationCount());
     }
 
     @Test
@@ -206,7 +234,6 @@ class ScaffoldCheckTest {
             // Sent rotation before: 20 degrees off; the camera reached the block during the tick.
             f.player.movement().applyRotation(look[0] - 20f, look[1] - 10f);
             f.place(1, 63, 0, BlockFace.UP, 0.5f, 1.0f, 0.5f);
-            // a human never repeats a turn exactly (duplicate-rotation)
             float end = look[0] + 5f + i * 0.01f;
             rotate(f, look[0] - 20f, look[1] - 10f, end, look[1] + 2f);
             f.player.movement().applyRotation(end, look[1] + 2f);
@@ -216,7 +243,7 @@ class ScaffoldCheckTest {
     }
 
     @Test
-    @DisplayName("air: clicking air flags at once; a block the player just placed is not judged")
+    @DisplayName("air: clicking confirmed air scores; a block the player just placed is not judged")
     void airPlace() {
         Fixture f = new Fixture();
         // own placement on top of (1,63,0) creates (1,64,0), still air in the mirror
@@ -247,7 +274,7 @@ class ScaffoldCheckTest {
     }
 
     @Test
-    @DisplayName("snap: rotate away, place, rotate straight back flags on the third time; turning and staying does not")
+    @DisplayName("snap: rotate away, place and rotate back logs a diagnosis, never a violation")
     void snap() {
         Fixture f = new Fixture();
         rotate(f, 0f, 0f, 1f, 0f);
@@ -264,7 +291,9 @@ class ScaffoldCheckTest {
                 f.player.onClientTick();
             }
         }
-        assertTrue(f.check.violationCount() >= 1, () -> "alerts: " + f.harness.alerts.alerts());
+        assertTrue(f.debug.saw("signal=snap (diagnostic only)"));
+        assertEquals(0.0, f.check.buffer());
+        assertEquals(0, f.check.violationCount());
 
         Fixture legit = new Fixture();
         float yaw = 0f;
@@ -276,11 +305,12 @@ class ScaffoldCheckTest {
             legit.player.onClientTick();
             yaw += 125f;
         }
+        assertFalse(legit.debug.saw("signal=snap"));
         assertEquals(0, legit.check.violationCount(), () -> "alerts: " + legit.harness.alerts.alerts());
     }
 
     @Test
-    @DisplayName("snap: crystal PvP flicks (place, look back, hit) do not flag while in combat")
+    @DisplayName("snap: crystal PvP flicks are not diagnosed while in combat")
     void snapIgnoredInCombat() {
         Fixture f = new Fixture();
         rotate(f, 0f, 0f, 1f, 0f);
@@ -295,8 +325,8 @@ class ScaffoldCheckTest {
             rotate(f, 122f, 81f, 1f, 0f);
             f.player.onClientTick();
         }
-        assertTrue(f.harness.alerts.alerts().stream().noneMatch(a -> a.details().contains("signal=snap")),
-                () -> "alerts: " + f.harness.alerts.alerts());
+        assertFalse(f.debug.saw("signal=snap"));
+        assertEquals(0, f.check.violationCount());
     }
 
     @Test

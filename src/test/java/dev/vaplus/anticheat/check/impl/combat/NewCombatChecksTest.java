@@ -1,18 +1,27 @@
 package dev.vaplus.anticheat.check.impl.combat;
 
+import com.github.retrooper.packetevents.protocol.player.InteractionHand;
+import com.github.retrooper.packetevents.protocol.world.BlockFace;
+import dev.vaplus.anticheat.check.CheckOptions;
+import dev.vaplus.anticheat.check.CheckSettings;
 import dev.vaplus.anticheat.check.impl.world.NearbyPlayers;
 import dev.vaplus.anticheat.check.impl.world.VisibilityChecksModule;
 import dev.vaplus.anticheat.player.PlayerData;
 import dev.vaplus.anticheat.simulation.SimulationModule;
 import dev.vaplus.anticheat.testutil.RecordingTransport;
 import dev.vaplus.anticheat.testutil.TestContexts;
+import dev.vaplus.anticheat.violation.ActionThreshold;
+import dev.vaplus.anticheat.violation.ViolationAction;
 import dev.vaplus.anticheat.world.mirror.BlockStateResolver;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -92,71 +101,231 @@ class NewCombatChecksTest {
     @DisplayName("CrystalAura")
     class CrystalAura {
 
-        private PlayerData player;
-        private RecordingTransport transport;
+        private static final int BASE_X = -3;
+        private static final int LOOPS_TO_FLAG = 2 * CrystalAuraCheck.DEFAULT_CYCLE_SAMPLES;
+        private final TestContexts.Harness harness = TestContexts.builder()
+                .check(CrystalAuraCheck.DESCRIPTOR, CrystalAuraCheck::new).build();
+        private final PlayerData player = harness.newPlayer();
+        private final RecordingTransport transport = harness.lastTransport();
+        private final CrystalAuraCheck check = player.checks().get(CrystalAuraCheck.class);
         private int acked;
+        private int nextId = 100;
+        private int sequence;
 
-        private CrystalAuraCheck check() {
-            TestContexts.Harness harness = TestContexts.builder()
-                    .check(CrystalAuraCheck.DESCRIPTOR, CrystalAuraCheck::new).build();
-            player = harness.newPlayer();
-            transport = harness.lastTransport();
-            return player.checks().get(CrystalAuraCheck.class);
+        private void configure(boolean shadow, boolean tickEnd, boolean checkLoop) {
+            if (tickEnd) {
+                player.enableTickEndMode();
+            }
+            harness.applySettings(player, descriptor -> new CheckSettings(true, 1.0, 0.1, 4.0, 0.0, 1.0, 1.0,
+                    List.of(new ActionThreshold(1, 0, List.of(new ViolationAction.Kick(null)))),
+                    new CheckOptions(Map.of("log-only", shadow, "check-place-break", checkLoop))));
         }
 
         private void ticks(int count) {
             for (int i = 0; i < count; i++) {
+                harness.time.advanceMillis(50);
                 player.onClientTick();
             }
         }
 
-        /** A crystal appears (client processed the spawn), then is broken after {@code reaction} ticks. */
-        private void crystal(CrystalAuraCheck check, int id, int reaction) {
-            ticks(20);
+        private void spawn(int id, int x) {
             List<Runnable> afterSend = new ArrayList<>();
-            check.onCrystalSpawn(id, afterSend);
+            check.onCrystalSpawn(id, x + 0.5, 65.0, 2.5, afterSend);
             afterSend.forEach(Runnable::run);
+        }
+
+        private void remove(int id) {
+            List<Runnable> afterSend = new ArrayList<>();
+            check.onEntitiesRemoved(new int[]{id}, afterSend);
+            afterSend.forEach(Runnable::run);
+        }
+
+        private void echoMarkers() {
             List<Integer> ids = transport.markerIds();
             for (; acked < ids.size(); acked++) {
                 player.acks().onPong(ids.get(acked));
             }
+        }
+
+        private void swing() {
+            check.onSwing(InteractionHand.MAIN_HAND);
+        }
+
+        private void attack(int id) {
+            player.entityAttack().assign(id, EntityAttack.Kind.ATTACK, false, 0, 0, 0, harness.time.nanoTime());
+            player.checks().dispatchAttack(player.entityAttack());
+            swing();
+        }
+
+        private void place(int baseX) {
+            player.interaction().assignPlace(baseX, 64, 2, BlockFace.UP, 0.5f, 1f, 0.5f,
+                    InteractionHand.MAIN_HAND, ++sequence, false, harness.time.nanoTime());
+            player.checks().dispatchInteraction(player.interaction());
+            swing();
+        }
+
+        private void coldAttack(int reaction) {
+            ticks(5);
+            int id = nextId++;
+            spawn(id, BASE_X);
+            echoMarkers();
             ticks(reaction);
-            check.onCrystalAttack(id);
+            attack(id);
+        }
+
+        /** Each direction takes client ticks; speed is measured from receipt, not from sending. */
+        private int startCycle(int spawnX, int ackDelay) {
+            place(BASE_X);
+            ticks(1);
+            int id = nextId++;
+            spawn(id, spawnX);
+            ticks(ackDelay);
+            echoMarkers();
+            return id;
+        }
+
+        private void finishCycle(int id, boolean ackRemoval) {
+            attack(id);
+            ticks(1);
+            remove(id);
+            ticks(1);
+            if (ackRemoval) {
+                echoMarkers();
+            }
+        }
+
+        private void fastCycles(int count) {
+            for (int i = 0; i < count; i++) {
+                int id = startCycle(BASE_X, 1 + i % 2);
+                ticks(i % 2);
+                finishCycle(id, true);
+            }
         }
 
         @Test
         @DisplayName("instant breaks in a row flag (two runs of five: buffer limit 1)")
         void instant() {
-            CrystalAuraCheck check = check();
             for (int i = 0; i < CrystalAuraCheck.DEFAULT_SAMPLES; i++) {
-                crystal(check, 100 + i, 0);
+                coldAttack(0);
             }
             assertEquals(0, check.violationCount());
             for (int i = 0; i < CrystalAuraCheck.DEFAULT_SAMPLES; i++) {
-                crystal(check, 110 + i, 1);
+                coldAttack(1);
             }
             assertEquals(1, check.violationCount());
+            assertTrue(harness.alerts.alerts().getFirst().details().startsWith("signal=spawn-reaction"));
         }
 
         @Test
         @DisplayName("human reactions, and a player already clicking, never flag")
         void human() {
-            CrystalAuraCheck check = check();
             for (int i = 0; i < 20; i++) {
-                crystal(check, 200 + i, 4 + i % 3);
+                coldAttack(4 + i % 3);
             }
             for (int i = 0; i < 20; i++) {
-                ticks(20);
-                check.onSwing();
-                List<Runnable> afterSend = new ArrayList<>();
-                check.onCrystalSpawn(300 + i, afterSend);
-                afterSend.forEach(Runnable::run);
-                List<Integer> ids = transport.markerIds();
-                for (; acked < ids.size(); acked++) {
-                    player.acks().onPong(ids.get(acked));
+                ticks(5);
+                swing();
+                int id = nextId++;
+                spawn(id, BASE_X);
+                echoMarkers();
+                attack(id);
+            }
+            assertEquals(0, check.violationCount());
+        }
+
+        @Test
+        @DisplayName("a clean Argon-style place/break loop including legitimate action swings reports only in shadow")
+        void fastPlacementLoop() {
+            configure(true, true, true);
+            fastCycles(LOOPS_TO_FLAG - 1);
+            assertEquals(1.0, check.buffer());
+            assertEquals(0, check.violationCount());
+            fastCycles(1);
+            assertEquals(1, check.violationCount());
+            assertTrue(harness.alerts.alerts().getFirst().details().startsWith("[shadow] signal=place-break-loop"));
+            assertTrue(harness.punishments.executions().isEmpty());
+            assertTrue(harness.setbacks.requests().isEmpty());
+        }
+
+        @Test
+        @DisplayName("occasional misses and quick attacks without equally quick replacements break the loop")
+        void variableManualPlay() {
+            configure(true, true, true);
+            for (int i = 0; i < 3 * LOOPS_TO_FLAG; i++) {
+                int id = startCycle(BASE_X, 1);
+                if (i % 4 == 1) {
+                    swing(); // no action explains this extra swing
                 }
-                check.onCrystalAttack(300 + i);
+                finishCycle(id, true);
+                if (i % 4 == 3) {
+                    ticks(3);
+                }
             }
+            assertEquals(0.0, check.buffer());
+            assertEquals(0, check.violationCount());
+        }
+
+        @Test
+        void wrongBaseOrUnacknowledgedRemovalsDoNotCount() {
+            configure(true, true, true);
+            for (int i = 0; i < LOOPS_TO_FLAG; i++) {
+                finishCycle(startCycle(BASE_X + 1, 1), true);
+            }
+            for (int i = 0; i < LOOPS_TO_FLAG; i++) {
+                // The next placement arrives before this removal is acknowledged. That late echo
+                // must not promote the new candidate to a continuation of the old chain.
+                finishCycle(startCycle(BASE_X, 1), false);
+            }
+            echoMarkers();
+            assertEquals(0.0, check.buffer());
+        }
+
+        @Test
+        void outOfOrderSpawnEchoCannotStartALoop() {
+            configure(true, true, true);
+            for (int i = 0; i < LOOPS_TO_FLAG; i++) {
+                place(BASE_X);
+                ticks(1);
+                int id = nextId++;
+                spawn(id, BASE_X);
+                player.acks().sendMarker();
+                player.acks().onPong(transport.lastMarkerId());
+                acked = transport.markerIds().size();
+                finishCycle(id, true);
+            }
+            assertEquals(0.0, check.buffer());
+        }
+
+        @Test
+        void shortRunsSeparatedByAPauseDoNotCombineEvenWithoutMovement() {
+            configure(true, true, true);
+            fastCycles(CrystalAuraCheck.DEFAULT_CYCLE_SAMPLES);
+            assertEquals(1.0, check.buffer());
+            harness.time.advanceMillis(1_500);
+            fastCycles(CrystalAuraCheck.DEFAULT_CYCLE_SAMPLES);
+            assertEquals(1.0, check.buffer());
+            assertEquals(0, check.violationCount());
+        }
+
+        @Test
+        void respawnDiscardsPendingMarkersAndCycleHistory() {
+            configure(true, true, true);
+            fastCycles(CrystalAuraCheck.DEFAULT_CYCLE_SAMPLES - 1);
+            finishCycle(startCycle(BASE_X, 1), false);
+            player.checks().resetAll();
+            echoMarkers();
+            fastCycles(CrystalAuraCheck.DEFAULT_CYCLE_SAMPLES - 1);
+            assertEquals(0.0, check.buffer());
+        }
+
+        @ParameterizedTest(name = "shadow={0}, tick ends={1}, loop enabled={2}")
+        @CsvSource({"false, true, true", "true, false, true", "true, true, false"})
+        void placementLoopRequiresShadowTickEndsAndEnabledOption(boolean shadow, boolean tickEnd, boolean option) {
+            configure(shadow, tickEnd, option);
+            for (int i = 0; i < LOOPS_TO_FLAG; i++) {
+                finishCycle(startCycle(BASE_X, 1), true);
+            }
+            assertEquals(0.0, check.buffer());
             assertEquals(0, check.violationCount());
         }
     }

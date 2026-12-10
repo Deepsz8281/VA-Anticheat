@@ -100,7 +100,7 @@ public final class ViolationDispatcher {
         // Mitigation: a confirmed combat violation drops the player's next attacks for a moment,
         // so a hit cheat stops paying off at once instead of only after a punishment.
         if (global.combatMitigationMillis() > 0
-                && check.descriptor().category() == dev.vaplus.anticheat.check.CheckCategory.COMBAT
+                && check.descriptor().combatMitigation()
                 && after >= global.combatMitigationVl()) {
             player.mitigateCombat(context.time().nanoTime() + global.combatMitigationMillis() * 1_000_000L);
         }

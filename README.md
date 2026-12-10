@@ -8,7 +8,7 @@ Built on [PacketEvents](https://github.com/retrooper/packetevents).
 ## Features
 
 - **Movement simulation** that replays vanilla physics per tick and flags what no legal input explains
-- **71 checks** in five categories, with per-check settings
+- **72 checks** in five categories, with per-check settings
 - **Anti health indicator**: hides health, absorption, armor values, equipment details and game modes of other
   entities from cheat clients
 - **Anti ESP / anti freecam**: players behind walls and buried containers stay hidden from the client

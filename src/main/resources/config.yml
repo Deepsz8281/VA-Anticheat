@@ -40,12 +40,18 @@ setback:
 
 mitigation:
   combat:
-    # Drop the player's attacks for "duration" milliseconds after a combat violation at or above
-    # "min-vl", so a hit cheat stops dealing damage at once. The checks keep judging the dropped
-    # attacks. Checks in shadow mode (log-only) never trigger it.
+    # Drop the player's attacks for "duration" milliseconds after an eligible combat violation at
+    # or above "min-vl". The checks keep judging the dropped attacks. CobwebCover and checks in
+    # shadow mode (log-only) never trigger it.
     enabled: true
     duration: 1500
     min-vl: 2.0
+
+combat-rules:
+  # Cancel player melee and sweep hits when intervening cobwebs fully cover the target hitbox.
+  # Visible edges and unavailable world data are allowed. Direct attempts report via cobweb-cover;
+  # sweep and damage-only events are blocked without flags.
+  block-attacks-through-cobwebs: true
 
 profiling:
   # Measures check cost for /ac profile (adds two clock reads per check call).
@@ -263,7 +269,7 @@ checks:
     setback-vl: 2.0
     profile: movement
     options:
-      # Blocks of accumulated position error before the check counts (tuning value).
+      # Blocks of new accumulated position error beyond the chain's total uncertainty.
       cumulative-threshold: 0.15
       # Chains shorter than this many client ticks are not judged.
       min-ticks: 5
@@ -495,6 +501,12 @@ checks:
       min-distance: 1.5
       # Farther targets are out of combat range anyway and increase mirror noise.
       max-distance: 6.0
+  cobweb-cover:
+    # One flag per direct attack blocked by the cobweb rule; no buffer or automatic mitigation.
+    # A flag records the rule, not a cheat. Disabling this check only turns off reporting.
+    enabled: true
+    alert-vl: 1.0
+    profile: alerts-only
   killaura:
     enabled: true
     buffer:
@@ -618,7 +630,7 @@ checks:
       # Upper bound of movement packets per second (vanilla sends 20).
       max-movement-packets-per-second: 60
       # Grim-equivalent signals (letters = Grim's BadPackets check with the same idea).
-      # A: selecting the hotbar slot that is already selected.
+      # A: selecting the hotbar slot that is already selected; server-forced slot changes get grace.
       check-duplicate-slot: true
       # C: "leave bed" while not sleeping. Experimental.
       check-sleep: true
@@ -627,11 +639,17 @@ checks:
       # F/G: start sprinting/sneaking while already doing it, or stop while not doing it.
       check-duplicate-sprint: true
       check-duplicate-sneak: true
-      # H: block/item prediction sequence going backwards, or a dig cancel with a non-zero sequence (1.19+).
+      # H: block/item sequence going backwards, or dig cancel with a non-zero sequence (native 1.19+).
       check-sequence: true
+      # Argon Double Anchor pattern: zero-sequence main-hand use on a confirmed respawn anchor
+      # after a positive sequence, with matching client/server protocols. Replaces the generic sample.
+      check-anchor-sequence: true
+      # Argon Pack Spoof pattern: accepting and loading an unoffered pack using the player's UUID.
+      # Requires matching protocols, offers tracked since login, and a recent unanswered play offer.
+      check-pack-spoof: true
       # I: claiming to fly while the server does not allow flight.
       check-abilities: true
-      # J: use-item rotation different from the rotation of the same tick (1.21.2+ clients).
+      # J: use-item rotation matching neither the last reported look at use nor the look at tick end (1.21.2+).
       check-use-rotation: true
       # K: spectating an entity outside spectator mode.
       check-spectate: true
@@ -644,13 +662,14 @@ checks:
       # R: answering latency markers for starvation-millis of client time without any position. Experimental.
       check-position-starvation: true
       starvation-millis: 2000
-      # V: a position that moved less than 0.0002 blocks before the 20-tick reminder (1.21.2+). Experimental.
+      # V: a position that moved less than 0.0002 blocks before the 20-tick reminder (1.21.2+).
+      # Full movement packets used to resync before an item use are exempt. Experimental.
       check-slow-move: true
       # X: two sprint state changes in one client tick (1.21.2+ clients).
       check-input-actions: true
       # Z: two player-input packets in one client tick (1.21.2+ clients).
       check-duplicate-input: true
-      # Grim AimDuplicateLook (1.21.2+): a rotation packet repeating the previous rotation exactly.
+      # Grim AimDuplicateLook (1.21.2+): an exact repeated look, apart from pre-use resyncs.
       check-duplicate-look: true
       # Grim AimModulo360: a yaw jump above 320 degrees right after a calm tick.
       check-yaw-wrap: true
@@ -775,8 +794,8 @@ checks:
       kick-message: "<red>Forbidden client modification detected: <yellow>%mod%</yellow><newline><gray>Please remove this mod and reconnect."
       # Flag (no kick) a brand of exactly "vanilla" with registered mod channels: a faked brand.
       check-vanilla-spoof: true
-  # PacketOrder: packets in an order the vanilla client tick cannot produce (Grim PacketOrderA-P and
-  # TransactionOrder). Experimental.
+  # PacketOrder: packet and marker order (Grim PacketOrderA-P and TransactionOrder). Timing rules
+  # require observed client tick ends and score at most once per tick. Experimental.
   packetorder:
     enabled: true
     buffer:
@@ -794,7 +813,7 @@ checks:
       check-interact-order: true
       # D: offhand entity interaction without the mainhand one.
       check-hand-order: true
-      # E: slot change after an attack, use, release, sneak, sprint, bed, glide or mount jump.
+      # E: unusual slot timing is diagnostic only (/ac debug packetorder), never a violation.
       check-slot: true
       # F: attack, interaction, use, pick or dig after a sprint or sneak change of the same tick.
       check-after-pose: true
@@ -806,7 +825,7 @@ checks:
       check-use-order: true
       # O (1.21.2+): game actions after the movement packet and before the tick end.
       check-tick-end: true
-      # P: chunk batch acknowledgements before the batch, late or without one.
+      # P: a chunk batch acknowledgement with no outstanding sent batch and known batch history.
       check-chunk-ack: true
       # TransactionOrder: marker answers that skip earlier markers.
       check-transactions: true
@@ -962,8 +981,8 @@ checks:
       # Strong knockbacks in a row whose markers were answered around a movement packet (a
       # transaction-split anti-KB makes every hit unjudgeable that way). 0 = off.
       max-split-streak: 4
-  # Scaffold: placements against a full-cube face the eye cannot see, or whose hit point is not on the
-  # clicked face. Only judged when the target is a mirrored full opaque cube. Experimental.
+  # Scaffold: implausible placements with known eye history and stable world/attribute data.
+  # Face, reach and cursor geometry require a confirmed full opaque cube. Experimental.
   scaffold:
     enabled: true
     buffer:
@@ -981,10 +1000,8 @@ checks:
       cursor-tolerance: 0.02
       check-face: true
       check-cursor: true
-      # Ray: some look ray (eye between previous and current position, standing/crouching eye,
-      # rotation between the one sent before and the one sent after the placement) must cross the
-      # clicked face within ray-tolerance blocks of the hit point. Catches scaffolds that do not
-      # look where they place (no rotations, wrong silent rotations, expand).
+      # Debug only: none of the estimated look rays crosses the clicked face within ray-tolerance
+      # blocks of the hit point. The real camera path between packets is unknown.
       check-ray: true
       ray-tolerance: 0.25
       # Reach: the clicked block is farther than the block_interaction_range attribute (4.5) plus
@@ -993,7 +1010,7 @@ checks:
       reach-tolerance: 0.3
       # Air: clicking air or a pure fluid block (AirPlace). Own placements of the last 3 s are skipped.
       check-air: true
-      # Snap (silent scaffold rotation): jump away >= snap-min-degrees, place, jump back within
+      # Debug only: jump away >= snap-min-degrees, place, jump back within
       # snap-hold-ticks to within max(snap-return-degrees, snap-return-ratio x jump) of the start.
       check-snap: true
       snap-min-degrees: 60.0
@@ -1002,9 +1019,10 @@ checks:
       snap-return-degrees: 5.0
       # Grim InvalidPlaceFace: a placement face id outside 0..5.
       check-invalid-face: true
-      # Grim MultiPlace (1.21.2+): different placements in one client tick.
+      # Grim MultiPlace (1.21.2+): different confirmed targets or faces with the same hand in one
+      # observed tick. Switching hands or only changing the cursor does not score.
       check-multi: true
-      # Grim DuplicateRotPlace: the same yaw change after every placement (half a buffer point each).
+      # Debug only: the same yaw change after placements (Grim DuplicateRotPlace).
       check-duplicate-rotation: true
   # Phase: the (shrunk, 0.6 high) player box ends inside, or tunnels in one tick through, a mirrored
   # full solid cube. Pending world windows and recent own digs/placements near the path are skipped.
@@ -1724,9 +1742,8 @@ checks:
       # Taps in a row that all left at most eagle-margin blocks of support.
       eagle-samples: 12
       eagle-margin: 0.1
-  # AutoTool / AutoWeapon (1.21.2+ clients): a hotbar switch after an attack or dig start in the
-  # same client tick (silent swap back, impossible in vanilla), and hotbar switches that land in the
-  # very tick of the following attack/dig start many times in a row. Experimental.
+  # AutoTool / AutoWeapon (1.21.2+ clients): a known slot switch, attack or dig start, and return to
+  # the original slot in one observed tick. Server-forced slot changes clear evidence. Experimental.
   autotool:
     enabled: true
     buffer:
@@ -1740,9 +1757,10 @@ checks:
     options:
       log-only: true
       check-swap-back: true
+      # Debug only: a slot switch and an action in the same tick can be legitimate.
       check-same-tick: true
       same-tick-samples: 8
-      # Only switch-then-act sequences within this many ticks are samples.
+      # Lookback for switch-then-act diagnostics.
       max-gap-ticks: 10
   # Backtrack / combat FakeLag: the ping-marker round trip rises only while the player fights
   # (median in combat > median outside x ratio + offset). Real lag during fights looks the same,
@@ -1894,7 +1912,7 @@ checks:
       # Silent modules restore the exact pitch; humans land within 1 degree only by chance.
       return-degrees: 1.0
 
-  # CrystalAura: end crystals broken within max-reaction-ticks of appearing, samples times in a row.
+  # CrystalAura: instant crystal attacks and repeated place-break loops on the same base.
   crystalaura:
     enabled: true
     buffer:
@@ -1907,8 +1925,13 @@ checks:
     profile: combat
     options:
       log-only: true
+      # Cold attacks on newly visible crystals; skips players who were already swinging.
       max-reaction-ticks: 1
       samples: 5
+      # Match block uses, crystal spawns, attacks and removal acknowledgements in client tick order.
+      # This signal requires log-only and explicit client tick ends (1.21.2+).
+      check-place-break: true
+      cycle-samples: 6
 
   # InteractReach: right-clicking entities (vehicles, villagers, armor stands) beyond the entity
   # interaction range. Not lag compensated: tolerance covers how far the entity moves meanwhile.

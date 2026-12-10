@@ -19,6 +19,7 @@ public final class CheckDescriptor {
     private final String description;
     private final CheckCategory category;
     private final boolean experimental;
+    private final boolean combatMitigation;
     private final CheckDefaults defaults;
     private final long exemptionMask;
 
@@ -29,6 +30,7 @@ public final class CheckDescriptor {
         this.displayName = builder.displayName != null ? builder.displayName : builder.id;
         this.description = builder.description != null ? builder.description : "";
         this.experimental = builder.experimental;
+        this.combatMitigation = category == CheckCategory.COMBAT && builder.combatMitigation;
         this.defaults = builder.defaults != null ? builder.defaults : CheckDefaults.of(builder.category);
     }
 
@@ -59,6 +61,11 @@ public final class CheckDescriptor {
         return experimental;
     }
 
+    /** Whether flags from this check may temporarily suppress the player's other attacks. */
+    public boolean combatMitigation() {
+        return combatMitigation;
+    }
+
     public CheckDefaults defaults() {
         return defaults;
     }
@@ -79,6 +86,7 @@ public final class CheckDescriptor {
         private String displayName;
         private String description;
         private boolean experimental;
+        private boolean combatMitigation = true;
         private CheckDefaults defaults;
         private long exemptionMask;
 
@@ -103,6 +111,11 @@ public final class CheckDescriptor {
 
         public Builder experimental(boolean experimental) {
             this.experimental = experimental;
+            return this;
+        }
+
+        public Builder withoutCombatMitigation() {
+            this.combatMitigation = false;
             return this;
         }
 

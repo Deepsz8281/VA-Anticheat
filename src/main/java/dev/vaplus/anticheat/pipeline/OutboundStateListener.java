@@ -3,6 +3,7 @@ package dev.vaplus.anticheat.pipeline;
 import com.github.retrooper.packetevents.event.PacketListenerAbstract;
 import com.github.retrooper.packetevents.event.PacketListenerPriority;
 import com.github.retrooper.packetevents.event.PacketSendEvent;
+import com.github.retrooper.packetevents.event.UserDisconnectEvent;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import dev.vaplus.anticheat.AnticheatContext;
 import dev.vaplus.anticheat.module.ModuleSetup;
@@ -20,12 +21,14 @@ public final class OutboundStateListener extends PacketListenerAbstract {
     private final AnticheatContext context;
     private final PlayerDataRegistry players;
     private final OutboundTracker[] outbound;
+    private final ResourcePackTracker resourcePacks;
 
     public OutboundStateListener(AnticheatContext context, PlayerDataRegistry players, ModuleSetup setup) {
         super(PacketListenerPriority.MONITOR);
         this.context = context;
         this.players = players;
         this.outbound = setup.outboundTrackers().toArray(new OutboundTracker[0]);
+        this.resourcePacks = new ResourcePackTracker(context.time());
     }
 
     @Override
@@ -35,6 +38,7 @@ public final class OutboundStateListener extends PacketListenerAbstract {
         }
         PlayerData player = players.get(event.getUser());
         if (player == null) {
+            resourcePacks.onSend(null, event);
             return;
         }
         try {
@@ -49,5 +53,11 @@ public final class OutboundStateListener extends PacketListenerAbstract {
         } catch (RuntimeException | LinkageError error) {
             context.errors().report("outbound tracking", player.name(), error);
         }
+        resourcePacks.onSend(player, event);
+    }
+
+    @Override
+    public void onUserDisconnect(UserDisconnectEvent event) {
+        resourcePacks.onDisconnect(event.getUser());
     }
 }

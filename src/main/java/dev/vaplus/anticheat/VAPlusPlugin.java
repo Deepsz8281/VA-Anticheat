@@ -26,6 +26,7 @@ import dev.vaplus.anticheat.pipeline.OutboundStateListener;
 import dev.vaplus.anticheat.pipeline.PacketPipeline;
 import dev.vaplus.anticheat.platform.BukkitFlagEventPublisher;
 import dev.vaplus.anticheat.platform.BukkitPunishmentExecutor;
+import dev.vaplus.anticheat.platform.CobwebCombatListener;
 import dev.vaplus.anticheat.platform.ConnectionListener;
 import dev.vaplus.anticheat.platform.ServerPlatform;
 import dev.vaplus.anticheat.platform.ServerTickMarkerService;
@@ -87,7 +88,7 @@ public final class VAPlusPlugin extends JavaPlugin {
         return List.of(new CoreTrackingModule(sneakFromInputPacket), new MotionTrackingModule(), simulation,
                 new MovementChecksModule(simulation), visibility,
                 new dev.vaplus.anticheat.check.impl.combat.CombatChecksModule(simulation, visibility),
-                new dev.vaplus.anticheat.check.impl.packet.PacketChecksModule(),
+                new dev.vaplus.anticheat.check.impl.packet.PacketChecksModule(simulation),
                 new dev.vaplus.anticheat.check.impl.inventory.InventoryChecksModule(),
                 // Withholds entity/block packets: after every tracker that reads them.
                 new dev.vaplus.anticheat.obfuscation.AntiEspModule(simulation, visibility),
@@ -183,6 +184,8 @@ public final class VAPlusPlugin extends JavaPlugin {
         tickMarkers.start();
         connections = new ConnectionListener(this, players, alerts, debug, tickMarkers);
         getServer().getPluginManager().registerEvents(connections, this);
+        getServer().getPluginManager().registerEvents(new CobwebCombatListener(
+                getServer(), () -> context.settings().blockAttacksThroughCobwebs(), players::get), this);
 
         PluginCommand command = getCommand("ac");
         if (command != null) {

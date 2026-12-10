@@ -1,7 +1,10 @@
 package dev.vaplus.anticheat.check.impl.inventory;
 
 import com.github.retrooper.packetevents.event.PacketReceiveEvent;
+import com.github.retrooper.packetevents.event.PacketSendEvent;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
+import com.github.retrooper.packetevents.protocol.packettype.PacketTypeCommon;
+import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientHeldItemChange;
 import dev.vaplus.anticheat.check.BlockCheck;
 import dev.vaplus.anticheat.check.Check;
@@ -11,6 +14,7 @@ import dev.vaplus.anticheat.check.CheckDescriptor;
 import dev.vaplus.anticheat.check.CheckOptions;
 import dev.vaplus.anticheat.check.CheckSettings;
 import dev.vaplus.anticheat.check.CombatCheck;
+import dev.vaplus.anticheat.check.OutboundPacketCheck;
 import dev.vaplus.anticheat.check.PacketCheck;
 import dev.vaplus.anticheat.check.impl.combat.EntityAttack;
 import dev.vaplus.anticheat.player.PlayerData;
@@ -22,22 +26,20 @@ import dev.vaplus.anticheat.world.BlockInteraction;
  * that are timed by the attack or the block break instead of by the player.
  *
  * <ul>
- *   <li>{@code swap-back}: a hotbar switch after an attack or a dig start in the same client tick.
- *       Vanilla handles the hotbar keys before attack and dig in {@code Minecraft.handleKeybinds},
- *       mouse-wheel switches are sent at the start of the next tick, and pick-block is either
- *       server-side (1.21.4+) or sent in the next tick, so no vanilla switch follows the action in
- *       the same tick. Silent-swap AutoWeapon/AutoTool switch, act and switch back at once.</li>
+ *   <li>{@code swap-back}: start from a known slot, switch, act and return to that exact slot in
+ *       the same client tick. Merely observing a slot packet after an action is not enough.</li>
  *   <li>{@code same-tick}: the hotbar switch lands in exactly the same tick as the following attack
- *       or dig start for {@code same-tick-samples} switch-then-act sequences in a row. A human pressing
- *       a number key and clicking hits the same 50 ms tick only sometimes; switches the client makes
- *       on the attack or break event always do. Experimental.</li>
+ *       or dig start for {@code same-tick-samples} switch-then-act sequences in a row. Humans can
+ *       legitimately do this, so it is available in debug only and never adds evidence.</li>
  * </ul>
  * Only sequences where the action follows within {@code max-gap-ticks} of the switch are samples.
  */
-public final class AutoToolCheck extends Check implements PacketCheck, CombatCheck, BlockCheck {
+public final class AutoToolCheck extends Check implements PacketCheck, OutboundPacketCheck, CombatCheck, BlockCheck {
 
     public static final int DEFAULT_SAME_TICK_SAMPLES = 8;
     public static final int DEFAULT_MAX_GAP_TICKS = 10;
+    private static final int SWAP_BACK_WINDOW_TICKS = 100;
+    private static final int UNKNOWN_SLOT = -1;
 
     public static final CheckDescriptor DESCRIPTOR = CheckDescriptor.builder("autotool", CheckCategory.INVENTORY)
             .displayName("AutoTool")
@@ -48,7 +50,7 @@ public final class AutoToolCheck extends Check implements PacketCheck, CombatChe
                     .withBufferMax(6.0))
             .experimental(true)
             .exemptWhile(ExemptionCause.JOIN, ExemptionCause.RESPAWN, ExemptionCause.WORLD_CHANGE,
-                    ExemptionCause.GAMEMODE_CHANGE)
+                    ExemptionCause.GAMEMODE_CHANGE, ExemptionCause.TELEPORT, ExemptionCause.VEHICLE)
             .build();
 
     private boolean checkSwapBack = true;
@@ -59,6 +61,11 @@ public final class AutoToolCheck extends Check implements PacketCheck, CombatChe
     private long actionTick = Long.MIN_VALUE;
     private String actionName;
     private long switchTick = Long.MIN_VALUE / 2;
+    private long lastSwapBackTick = Long.MIN_VALUE / 2;
+    private long serverSlotAtNanos = Long.MIN_VALUE / 2;
+    private int selectedSlot = UNKNOWN_SLOT;
+    private int priorSlot = UNKNOWN_SLOT;
+    private int returnSlot = UNKNOWN_SLOT;
     private boolean switchPending;
     private int sameTickRun;
 
@@ -76,6 +83,8 @@ public final class AutoToolCheck extends Check implements PacketCheck, CombatChe
         sameTickSamples = samples >= 3 && samples <= 100 ? samples : DEFAULT_SAME_TICK_SAMPLES;
         int gap = options.getInt("max-gap-ticks", DEFAULT_MAX_GAP_TICKS);
         maxGapTicks = gap >= 1 && gap <= 100 ? gap : DEFAULT_MAX_GAP_TICKS;
+        resetBuffer();
+        onReset();
     }
 
     @Override
@@ -83,13 +92,45 @@ public final class AutoToolCheck extends Check implements PacketCheck, CombatChe
         switchPending = false;
         sameTickRun = 0;
         actionTick = Long.MIN_VALUE;
+        switchTick = Long.MIN_VALUE / 2;
+        lastSwapBackTick = Long.MIN_VALUE / 2;
+        selectedSlot = UNKNOWN_SLOT;
+        priorSlot = UNKNOWN_SLOT;
+        returnSlot = UNKNOWN_SLOT;
     }
 
     @Override
     public void onPacketReceive(PacketReceiveEvent event) {
         if (event.getPacketType() == PacketType.Play.Client.HELD_ITEM_CHANGE) {
             onSlot(new WrapperPlayClientHeldItemChange(event).getSlot());
+        } else if (event.getPacketType() == PacketType.Play.Client.ATTACK) {
+            // Native 26.1+ attacks do not go through the legacy combat hook.
+            onAction("attack");
         }
+    }
+
+    @Override
+    public void onPacketSend(PacketSendEvent event) {
+        if (event.isCancelled()) {
+            return;
+        }
+        PacketTypeCommon type = event.getPacketType();
+        if (type == PacketType.Play.Server.HELD_ITEM_CHANGE) {
+            onServerSlotChange();
+        } else if (type == PacketType.Play.Server.RESPAWN || type == PacketType.Play.Server.JOIN_GAME) {
+            onSlotReset();
+        }
+    }
+
+    void onServerSlotChange() {
+        serverSlotAtNanos = player.context().time().nanoTime();
+        onSlotReset();
+    }
+
+    private void onSlotReset() {
+        // A server override changes the selected slot without a matching client selection packet.
+        resetBuffer();
+        onReset();
     }
 
     @Override
@@ -108,23 +149,45 @@ public final class AutoToolCheck extends Check implements PacketCheck, CombatChe
 
     /** Primitive entry point (tests): a hotbar switch to {@code slot} in the current client tick. */
     void onSlot(int slot) {
-        if (!player.tickEndMode() || slot < 0 || slot > 8) {
+        if (slot < 0 || slot > 8 || !slotJudgeable()) {
+            onSlotReset();
+            return;
+        }
+        int previous = selectedSlot;
+        selectedSlot = slot;
+        if (!exactTick()) {
             return;
         }
         long now = player.clientTicks();
-        if (checkSwapBack && actionTick == now && !isExempt()) {
-            flag("swap-back hotbar switch to slot " + slot + " after the " + actionName + " in the same tick");
+        if (actionTick == now) {
+            if (checkSwapBack && returnSlot == slot) {
+                if (now - lastSwapBackTick > SWAP_BACK_WINDOW_TICKS) {
+                    resetBuffer();
+                }
+                lastSwapBackTick = now;
+                flag("swap-back slots=" + slot + "->" + previous + "->" + slot + " action=" + actionName);
+            }
+            switchPending = false;
+            returnSlot = UNKNOWN_SLOT;
+            return;
         }
+        priorSlot = switchTick != now && previous != slot ? previous : UNKNOWN_SLOT;
         switchTick = now;
-        switchPending = true;
+        switchPending = previous != slot;
     }
 
     /** Primitive entry point (tests): an attack or dig start in the current client tick. */
     void onAction(String name) {
-        if (!player.tickEndMode()) {
+        if (!exactTick()) {
+            return;
+        }
+        if (!slotJudgeable()) {
+            onSlotReset();
             return;
         }
         long now = player.clientTicks();
+        boolean firstAction = actionTick != now;
+        returnSlot = firstAction && switchPending && switchTick == now ? priorSlot : UNKNOWN_SLOT;
         actionTick = now;
         actionName = name;
         if (!switchPending) {
@@ -132,19 +195,28 @@ public final class AutoToolCheck extends Check implements PacketCheck, CombatChe
         }
         switchPending = false;
         long gap = now - switchTick;
-        if (!checkSameTick || gap > maxGapTicks || isExempt()) {
+        if (!checkSameTick || !debugging() || gap > maxGapTicks) {
+            sameTickRun = 0;
             return;
         }
         if (gap > 0) {
             sameTickRun = 0;
-            lowerBuffer();
             return;
         }
         if (++sameTickRun >= sameTickSamples) {
             sameTickRun = 0;
-            flag("same-tick " + sameTickSamples + " hotbar switches in a row landed in the tick of the "
-                    + name);
+            debug("same-tick (diagnostic only) samples=" + sameTickSamples + " action=" + name);
         }
+    }
+
+    private boolean exactTick() {
+        return player.tickEndMode() && player.clientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
+    }
+
+    private boolean slotJudgeable() {
+        long sinceOverride = (player.context().time().nanoTime() - serverSlotAtNanos) / 1_000_000L;
+        return !isExempt() && !player.vehicle().inVehicle()
+                && sinceOverride > 250L + 2L * Math.max(0L, player.acks().smoothedRttMillis());
     }
 
     private void flag(String details) {
@@ -153,6 +225,7 @@ public final class AutoToolCheck extends Check implements PacketCheck, CombatChe
         }
         if (raiseBuffer(1.0)) {
             violation(details);
+            resetBuffer();
         }
     }
 }

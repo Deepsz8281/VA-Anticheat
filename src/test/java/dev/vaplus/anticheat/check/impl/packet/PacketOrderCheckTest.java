@@ -5,6 +5,7 @@ import com.github.retrooper.packetevents.protocol.player.InteractionHand;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientEntityAction;
 import dev.vaplus.anticheat.check.CheckCategory;
 import dev.vaplus.anticheat.player.PlayerData;
+import dev.vaplus.anticheat.testutil.RecordingDebugSink;
 import dev.vaplus.anticheat.testutil.TestContexts;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -18,7 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("PacketOrder (Grim PacketOrderA-P, TransactionOrder)")
 class PacketOrderCheckTest {
 
-    private final TestContexts.Harness harness = TestContexts.builder().module(new PacketChecksModule()).build();
+    private final RecordingDebugSink debug = new RecordingDebugSink("packetorder");
+    private final TestContexts.Harness harness = TestContexts.builder().module(new PacketChecksModule()).debug(debug).build();
     private final PlayerData player = harness.newPlayer();
     private final PacketOrderCheck check = player.checks().get(PacketOrderCheck.class);
 
@@ -30,7 +32,8 @@ class PacketOrderCheckTest {
     private void twice(Runnable tick) {
         for (int i = 0; i < 2; i++) {
             tick.run();
-            check.onMovement();
+            check.onTickEnd();
+            player.onClientTick();
         }
     }
 
@@ -41,9 +44,11 @@ class PacketOrderCheckTest {
         check.onAttack();
         check.onInteract(true, 5, InteractionHand.MAIN_HAND, false);
         check.onInteract(false, 5, InteractionHand.MAIN_HAND, false);
+        check.onMovement(true); // main-hand use before the offhand gets its turn
         check.onUse(false);
         check.onInteract(true, 5, InteractionHand.OFF_HAND, false);
         check.onInteract(false, 5, InteractionHand.OFF_HAND, false);
+        check.onMovement(true);
         check.onUse(false);
         check.onDig(DiggingAction.START_DIGGING);
         check.onEntityAction(WrapperPlayClientEntityAction.Action.START_SPRINTING);
@@ -66,6 +71,10 @@ class PacketOrderCheckTest {
         for (int i = 0; i < 20; i++) {
             vanillaTick();
             check.onUse(true); // next tick: block placement then use
+            check.onMovement(true);
+            check.onUse(false);
+            check.onUse(true); // off-hand fallback onto a block after the main hand passes
+            check.onMovement(true);
             check.onUse(false);
             check.onMovement();
             check.onTickEnd();
@@ -78,6 +87,7 @@ class PacketOrderCheckTest {
     void interactOrder() {
         twice(() -> check.onInteract(false, 5, InteractionHand.MAIN_HAND, false));
         assertTrue(flagged("interact-order"));
+        player.enableTickEndMode();
         twice(() -> {
             check.onInteract(true, 5, InteractionHand.OFF_HAND, false);
             check.onInteract(false, 5, InteractionHand.OFF_HAND, false);
@@ -86,13 +96,17 @@ class PacketOrderCheckTest {
     }
 
     @Test
-    @DisplayName("slot, after-pose and inventory orders")
+    @DisplayName("slot order is diagnostic, after-pose and inventory order still score")
     void slotPoseInventory() {
+        player.enableTickEndMode();
         twice(() -> {
             check.onAttack();
             check.onSlotChange();
+            check.onMovement();
+            check.onSlotChange();
         });
-        assertTrue(flagged("slot"));
+        assertEquals(0.0, check.buffer());
+        assertTrue(debug.saw("slot changed after attack") && debug.saw("slot changed after movement"));
         twice(() -> {
             check.onEntityAction(WrapperPlayClientEntityAction.Action.START_SPRINTING);
             check.onAttack();
@@ -108,6 +122,7 @@ class PacketOrderCheckTest {
     @Test
     @DisplayName("use-order: attack after use, use after attack without interaction, release after attack")
     void useOrder() {
+        player.enableTickEndMode();
         twice(() -> {
             check.onUse(false);
             check.onAttack();
@@ -123,6 +138,28 @@ class PacketOrderCheckTest {
             check.onDig(DiggingAction.RELEASE_USE_ITEM);
         });
         assertTrue(flagged("use-order release after attack"));
+    }
+
+    @Test
+    void timingRequiresAnObservedTickEndAndOnlyCountsOneSamplePerTick() {
+        twice(() -> {
+            check.onUse(false);
+            check.onAttack();
+        });
+        assertEquals(0.0, check.buffer());
+        player.enableTickEndMode();
+        check.onUse(false);
+        check.onAttack();
+        check.onDig(DiggingAction.RELEASE_USE_ITEM);
+        check.onMovement();
+        check.onAttack();
+        assertEquals(1.0, check.buffer());
+        assertEquals(0, check.violationCount());
+        check.onTickEnd();
+        player.onClientTick();
+        check.onUse(false);
+        check.onAttack();
+        assertEquals(1, check.violationCount());
     }
 
     @Test
@@ -158,38 +195,37 @@ class PacketOrderCheckTest {
     }
 
     @Test
-    @DisplayName("chunk-ack: acknowledged between the markers is vanilla; before the batch or without one flags")
+    @DisplayName("chunk-ack: two sent batches can both be acknowledged, regardless of pong order")
     void chunkAck() {
+        check.onChunkBatchAck(); // no known history
+        assertEquals(0.0, check.buffer());
+        check.onJoin();
         List<Runnable> tasks = new ArrayList<>();
         check.onChunkBatchEnd(tasks);
-        long first = player.acks().lastSentMarker();
+        check.onChunkBatchEnd(tasks);
         tasks.forEach(Runnable::run);
-        ackUpTo(first);
+        player.acks().sendMarker();
+        player.acks().onPong(harness.lastTransport().markerIds().getLast());
         check.onChunkBatchAck();
-        ackAll();
+        check.onChunkBatchAck();
+        assertEquals(0.0, check.buffer());
         assertEquals(0, check.violationCount(), harness.alerts.alerts()::toString);
-        for (int i = 0; i < 2; i++) {
-            tasks.clear();
-            check.onChunkBatchEnd(tasks);
-            tasks.forEach(Runnable::run);
-            check.onChunkBatchAck(); // before the client could have read the batch
-            ackAll();
-        }
+        check.onChunkBatchAck();
+        check.onChunkBatchAck();
         assertTrue(flagged("chunk-ack"), harness.alerts.alerts()::toString);
     }
 
-    private void ackUpTo(long marker) {
-        for (int id : harness.lastTransport().markerIds()) {
-            player.acks().onPong(id);
-            if (player.acks().lastAckedMarker() >= marker) {
-                return;
-            }
+    @Test
+    void chunkAckAbstainsAfterOverflowingHistory() {
+        check.onJoin();
+        List<Runnable> tasks = new ArrayList<>();
+        for (int i = 0; i <= PacketOrderCheck.MAX_BATCHES; i++) {
+            check.onChunkBatchEnd(tasks);
         }
-    }
-
-    private void ackAll() {
-        for (int id : harness.lastTransport().markerIds()) {
-            player.acks().onPong(id);
+        tasks.forEach(Runnable::run);
+        for (int i = 0; i < PacketOrderCheck.MAX_BATCHES + 10; i++) {
+            check.onChunkBatchAck();
         }
+        assertEquals(0.0, check.buffer());
     }
 }

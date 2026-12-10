@@ -66,6 +66,7 @@ class CombatChecksTest {
         assertNotNull(fixture.killaura());
         assertNotNull(fixture.autoclicker());
         assertNotNull(fixture.throughWall());
+        assertNotNull(fixture.player().checks().get(CobwebCoverCheck.class));
         for (var descriptor : CombatChecksModule.descriptors()) {
             assertEquals(CheckCategory.COMBAT, descriptor.category(), descriptor.id());
         }

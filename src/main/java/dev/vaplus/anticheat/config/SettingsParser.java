@@ -72,9 +72,11 @@ public final class SettingsParser {
             warnings.add("mitigation.combat.min-vl must be a positive number; using " + defaults.combatMitigationVl());
             mitigationVl = defaults.combatMitigationVl();
         }
+        boolean cobwebCover = root.getBoolean("combat-rules.block-attacks-through-cobwebs",
+                defaults.blockAttacksThroughCobwebs());
         return new GlobalSettings(enableOnJoin, console, alertInterval, heartbeat, ackTimeout, setbacks,
                 setbackCooldown, profiling, perPlayer, maxPlayers, serverTickMarkers, confirmations, setbackWindow,
-                blockMovement, mitigation ? mitigationMillis : 0L, mitigationVl);
+                blockMovement, mitigation ? mitigationMillis : 0L, mitigationVl, cobwebCover);
     }
 
     static Map<String, List<ActionThreshold>> parseProfiles(ConfigurationSection section, List<String> warnings) {

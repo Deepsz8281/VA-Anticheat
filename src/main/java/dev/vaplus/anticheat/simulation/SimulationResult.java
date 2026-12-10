@@ -33,6 +33,7 @@ public final class SimulationResult {
     private double uncertainty;
     private double cumulativeOffset;
     private int cumulativeTicks;
+    private double cumulativeUncertainty;
     private int velocityAcked;
     private int velocityApplied;
     private double ackedVelocityOffset = Double.NaN;
@@ -57,6 +58,7 @@ public final class SimulationResult {
         uncertainty = 0.0;
         cumulativeOffset = 0.0;
         cumulativeTicks = 0;
+        cumulativeUncertainty = 0.0;
         velocityAcked = 0;
         velocityApplied = 0;
         ackedVelocityOffset = Double.NaN;
@@ -101,9 +103,10 @@ public final class SimulationResult {
      * (one packet's delta residual), this grows while a player keeps moving faster than predicted,
      * because each prediction starts from the previous <em>predicted</em> position.
      */
-    public void completeCumulative(double cumulativeOffset, int cumulativeTicks) {
+    public void completeCumulative(double cumulativeOffset, int cumulativeTicks, double cumulativeUncertainty) {
         this.cumulativeOffset = cumulativeOffset;
         this.cumulativeTicks = cumulativeTicks;
+        this.cumulativeUncertainty = cumulativeUncertainty;
     }
 
     /**
@@ -241,5 +244,10 @@ public final class SimulationResult {
     /** Number of consecutive client ticks in the current prediction chain. */
     public int cumulativeTicks() {
         return cumulativeTicks;
+    }
+
+    /** Sum of the permitted simulation error across the current position chain. */
+    public double cumulativeUncertainty() {
+        return cumulativeUncertainty;
     }
 }

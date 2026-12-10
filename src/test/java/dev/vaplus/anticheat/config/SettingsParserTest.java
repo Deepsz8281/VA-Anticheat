@@ -3,6 +3,7 @@ package dev.vaplus.anticheat.config;
 import dev.vaplus.anticheat.check.CheckCategory;
 import dev.vaplus.anticheat.check.CheckDescriptor;
 import dev.vaplus.anticheat.check.CheckSettings;
+import dev.vaplus.anticheat.check.impl.combat.CobwebCoverCheck;
 import dev.vaplus.anticheat.check.impl.combat.KillauraModelCheck;
 import dev.vaplus.anticheat.testutil.Configs;
 import dev.vaplus.anticheat.violation.ActionThreshold;
@@ -80,6 +81,7 @@ class SettingsParserTest {
                 dev.vaplus.anticheat.check.impl.movement.PredictionCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.combat.ReachCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.combat.ThroughWallCheck.DESCRIPTOR,
+                CobwebCoverCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.combat.KillauraCheck.DESCRIPTOR,
                 KillauraModelCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.combat.AutoclickerCheck.DESCRIPTOR,

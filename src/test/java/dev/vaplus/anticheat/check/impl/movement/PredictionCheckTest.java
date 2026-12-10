@@ -15,8 +15,12 @@ class PredictionCheckTest {
 
     private record Fixture(TestContexts.Harness harness, PlayerData player, PredictionCheck check) {
         void simulate(double cumulativeOffset, int cumulativeTicks) {
+            simulate(cumulativeOffset, cumulativeTicks, 0.0);
+        }
+
+        void simulate(double cumulativeOffset, int cumulativeTicks, double chainUncertainty) {
             player.simulation().complete(0, 0, 0.1, 0, 0, 0.0, true, 1, 0, 0.0);
-            player.simulation().completeCumulative(cumulativeOffset, cumulativeTicks);
+            player.simulation().completeCumulative(cumulativeOffset, cumulativeTicks, chainUncertainty);
             player.checks().dispatchPosition(player.movementUpdate());
         }
     }
@@ -48,16 +52,52 @@ class PredictionCheckTest {
     }
 
     @Test
-    @DisplayName("a sustained offset above the threshold flags after the buffer")
+    @DisplayName("fresh accumulated drift above the threshold flags after the buffer")
     void sustainedOffsetFlags() {
         Fixture fixture = fixture();
         fixture.simulate(0.2, 30);
         assertTrue(fixture.check().buffer() > 0.0, "first sample raises the buffer");
 
-        for (int i = 0; i < 3; i++) {
-            fixture.simulate(0.2, 30);
+        for (int i = 1; i <= 3; i++) {
+            fixture.simulate(0.2 + i * 0.005, 30 + i);
         }
         assertEquals(1, fixture.check().violationCount());
+    }
+
+    @Test
+    void oneOldResidualIsNotScoredAgainAsTheChainGrows() {
+        Fixture f = fixture();
+        f.simulate(0.2, 30);
+        assertEquals(1.0, f.check().buffer());
+        for (int i = 1; i <= 20; i++) {
+            f.simulate(0.2 + (i % 2 == 0 ? 0.0004 : -0.0004), 30 + i);
+        }
+        assertEquals(0, f.check().violationCount());
+        assertEquals(0.0, f.check().buffer());
+    }
+
+    @Test
+    void subtractsUncertaintyFromPreviousPacketsNotJustTheLatest() {
+        Fixture f = fixture();
+        for (int i = 0; i < 20; i++) {
+            f.simulate(0.18 + i * 0.006, 30 + i, 0.08 + i * 0.006);
+        }
+        assertEquals(0.0, f.check().buffer());
+        assertEquals(0, f.check().violationCount());
+    }
+
+    @Test
+    void interruptedChainsDoNotShareTheBuffer() {
+        Fixture f = fixture();
+        f.simulate(0.2, 30);
+        f.simulate(0.21, 31);
+        assertEquals(2.0, f.check().buffer());
+        f.player().simulation().skip("world-pending");
+        f.player().checks().dispatchPosition(f.player().movementUpdate());
+        assertEquals(0.0, f.check().buffer());
+        f.simulate(0.2, PredictionCheck.DEFAULT_MIN_TICKS);
+        f.simulate(0.21, PredictionCheck.DEFAULT_MIN_TICKS + 1);
+        assertEquals(0, f.check().violationCount());
     }
 
     @Test

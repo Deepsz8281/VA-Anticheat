@@ -1,5 +1,12 @@
 package dev.vaplus.anticheat.check.impl.packet;
 
+import com.github.retrooper.packetevents.manager.server.ServerVersion;
+import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientResourcePackStatus.Result;
+import dev.vaplus.anticheat.player.state.ResourcePackHistory;
+import dev.vaplus.anticheat.simulation.SimulationModule;
+import dev.vaplus.anticheat.world.mirror.BlockKey;
+import dev.vaplus.anticheat.world.mirror.BlockPos;
+import dev.vaplus.anticheat.world.mirror.BlockStateResolver;
 import com.github.retrooper.packetevents.protocol.player.GameMode;
 import com.github.retrooper.packetevents.protocol.player.InteractionHand;
 import com.github.retrooper.packetevents.protocol.world.BlockFace;
@@ -32,7 +39,7 @@ class BadPacketsGrimSignalsTest {
     private final BadPacketsCheck check = player.checks().get(BadPacketsCheck.class);
 
     BadPacketsGrimSignalsTest() {
-        check.onJoin(SELF);
+        check.onJoin(SELF, ServerVersion.V_1_21_4);
         player.movement().applyPosition(0.5, 64.0, 0.5);
         player.movement().applyRotation(0f, 0f);
     }
@@ -158,7 +165,7 @@ class BadPacketsGrimSignalsTest {
     }
 
     @Test
-    @DisplayName("J: a use-item rotation different from the tick's rotation flags (1.21.2+ clients)")
+    @DisplayName("J: a use-item rotation matching neither reported look flags (1.21.2+ clients)")
     void useRotation() {
         player.enableTickEndMode();
         player.movement().applyRotation(30f, 10f);
@@ -166,8 +173,101 @@ class BadPacketsGrimSignalsTest {
         player.onClientTick();
         assertEquals(0, flags());
         check.onUseItemRotation(90f, 45f); // silent rotation for the item use only
+        player.movement().applyRotation(45f, 15f);
         player.onClientTick();
         assertTrue(flagged("use-rotation"), details()::toString);
+    }
+
+    @Test
+    void serverHeldSlotResetDoesNotCreateDuplicateSlotEvidence() {
+        check.onHeldSlot(3);
+        check.onSlotReset();
+        check.onHeldSlot(3);
+        check.onHeldSlot(3);
+        assertEquals(0, flags(), details()::toString);
+        harness.time.advance(1, TimeUnit.SECONDS);
+        check.onHeldSlot(3);
+        assertEquals(0, flags(), details()::toString);
+        check.onHeldSlot(3);
+        assertTrue(flagged("duplicate-slot=3"), details()::toString);
+    }
+
+    @Test
+    void anchorUseWithZeroSequenceInNativeProtocolGetsOneSpecificViolation() {
+        SimulationModule simulation = new SimulationModule(BlockStateResolver.NONE);
+        Harness local = TestContexts.builder().module(simulation).module(new PacketChecksModule(simulation)).build();
+        PlayerData p = local.newPlayer();
+        BadPacketsCheck bad = p.checks().get(BadPacketsCheck.class);
+        p.component(simulation.worldMirrorKey()).setBlock(new BlockPos(0, 64, 0), new BlockKey("minecraft:respawn_anchor"));
+        bad.onJoin(SELF, ServerVersion.V_1_21_4);
+        p.interaction().assignPlace(0, 64, 0, BlockFace.UP, 0.5f, 1f, 0.5f, InteractionHand.MAIN_HAND, 1, false, 0L);
+        bad.onBlockInteraction(p.interaction());
+        assertEquals(0, bad.violationCount());
+        p.interaction().assignPlace(0, 64, 0, BlockFace.UP, 0.5f, 1f, 0.5f, InteractionHand.MAIN_HAND, 0, false, 0L);
+        bad.onBlockInteraction(p.interaction());
+        assertEquals(1, bad.violationCount());
+        assertTrue(local.alerts.alerts().getFirst().details().startsWith("signal=anchor-sequence"));
+
+        bad.onJoin(SELF, ServerVersion.V_1_21);
+        bad.onBlockInteraction(p.interaction());
+        assertEquals(1, bad.violationCount(), "a translator may synthesize the sequence");
+    }
+
+    @Test
+    void packSpoofNeedsKnownOffersAndTheWrongIdPair() {
+        check.onPackStatus(player.uuid(), Result.ACCEPTED);
+        check.onPackStatus(player.uuid(), Result.SUCCESSFULLY_LOADED);
+        assertEquals(0, flags());
+
+        ResourcePackHistory history = new ResourcePackHistory();
+        player.resourcePackHistory(history);
+        UUID offered = UUID.randomUUID();
+        history.offer(offered, true, harness.time.nanoTime());
+        check.onPackStatus(offered, Result.ACCEPTED);
+        check.onPackStatus(offered, Result.SUCCESSFULLY_LOADED);
+        check.onPackStatus(player.uuid(), Result.SUCCESSFULLY_LOADED);
+        assertEquals(0, flags());
+        check.onPackStatus(player.uuid(), Result.ACCEPTED);
+        check.onPackStatus(player.uuid(), Result.SUCCESSFULLY_LOADED);
+        assertEquals(0, flags(), "a real reply closed the offer window");
+
+        history.offer(offered, true, harness.time.nanoTime());
+        check.onPackStatus(player.uuid(), Result.ACCEPTED);
+        harness.time.advance(6, TimeUnit.SECONDS);
+        check.onPackStatus(player.uuid(), Result.SUCCESSFULLY_LOADED);
+        assertEquals(0, flags(), "the offer is no longer recent");
+
+        history.offer(offered, true, harness.time.nanoTime());
+        check.onPackStatus(player.uuid(), Result.ACCEPTED);
+        check.onPackStatus(player.uuid(), Result.SUCCESSFULLY_LOADED);
+        assertEquals(1, flags());
+        assertTrue(flagged("signal=pack-spoof"), details()::toString);
+        history.offer(offered, true, harness.time.nanoTime());
+        check.onPackStatus(player.uuid(), Result.ACCEPTED);
+        check.onPackStatus(player.uuid(), Result.SUCCESSFULLY_LOADED);
+        assertEquals(1, flags(), "do not escalate repeatedly within one connection");
+    }
+
+    @Test
+    @DisplayName("J: using a wind charge at the already reported look before looking back up does not flag")
+    void useRotationMatchesLookAtUse() {
+        player.enableTickEndMode();
+        player.movement().applyRotation(30f, 80f);
+        check.onUseItemRotation(30f, 80f);
+        player.movement().applyRotation(30f, 15f);
+        player.onClientTick();
+        assertEquals(0, flags(), details()::toString);
+    }
+
+    @Test
+    @DisplayName("J: a use-item rotation reported by the following movement in the same tick does not flag")
+    void useRotationMatchesLookAtTickEnd() {
+        player.enableTickEndMode();
+        player.movement().applyRotation(30f, 15f);
+        check.onUseItemRotation(30f, 80f);
+        player.movement().applyRotation(30f, 80f);
+        player.onClientTick();
+        assertEquals(0, flags(), details()::toString);
     }
 
     @Test
@@ -323,6 +423,36 @@ class BadPacketsGrimSignalsTest {
         player.onClientTick();
         check.onPosition(0.6, 64.0, 0.5);
         assertTrue(flagged("slow-move"), details()::toString);
+    }
+
+    @Test
+    void fullMovementBeforeUseAndItsFollowupAreNotDuplicatePackets() {
+        player.enableTickEndMode();
+        check.onPosition(0.5, 64.0, 0.5);
+        for (int i = 0; i < 10; i++) {
+            check.startMovement(true);
+            check.onRotation(0f, 0f);
+            check.onPosition(0.5, 64.0, 0.5);
+            check.onUseItem();
+            check.onUseItemRotation(0f, 0f);
+            check.startMovement(true);
+            check.onRotation(0f, 0f);
+            check.onPosition(0.5, 64.0, 0.5);
+            player.onClientTick();
+        }
+        assertEquals(0, flags(), details()::toString);
+        assertEquals(0.0, check.buffer());
+    }
+
+    @Test
+    void fullMovementWithoutAnItemUseStillFlags() {
+        player.enableTickEndMode();
+        check.startMovement(true);
+        check.onRotation(0f, 0f);
+        check.onPosition(0.5, 64.0, 0.5);
+        assertEquals(0, flags());
+        player.onClientTick();
+        assertTrue(flagged("duplicate-look"), details()::toString);
     }
 
     @Test

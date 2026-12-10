@@ -1,5 +1,7 @@
 package dev.vaplus.anticheat.check.impl.world;
 
+import com.github.retrooper.packetevents.protocol.player.ClientVersion;
+import com.github.retrooper.packetevents.protocol.player.InteractionHand;
 import com.github.retrooper.packetevents.protocol.world.BlockFace;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientInteractEntity;
 import dev.vaplus.anticheat.check.BlockCheck;
@@ -41,8 +43,7 @@ import dev.vaplus.anticheat.world.mirror.WorldMirror;
  *       rotations between the rotation sent before the placement and the one sent right after it
  *       (the camera may turn within a tick), sampled finer than {@link #RAY_STEP_DEGREES}. If no
  *       candidate ray crosses the face plane within {@code ray-tolerance} blocks of the hit point,
- *       the client placed somewhere it was not looking (scaffold without rotations, wrong silent
- *       rotations, expand, "keep rotation" modes).</li>
+ *       log a debug diagnosis. The client camera path between packets is not known.</li>
  *   <li><b>reach</b> — the closest point of the clicked block is farther from every eye candidate
  *       than the {@code block_interaction_range} attribute (4.5) plus {@code reach-tolerance}.</li>
  *   <li><b>air</b> — the clicked block is air or a pure fluid block (water, lava, bubble column) in
@@ -52,19 +53,17 @@ import dev.vaplus.anticheat.world.mirror.WorldMirror;
  *   <li><b>snap</b> — silent rotations: the rotation jumps at least {@code snap-min-degrees}, a block
  *       is placed, and within {@code snap-hold-ticks} it jumps back to within
  *       max({@code snap-return-degrees}, {@code snap-return-ratio} × jump) of where it started. The
- *       camera never turned; only the packets did. Humans who turn to bridge do not land back on
- *       their exact start rotation within a few ticks.</li>
+ *       pattern is also possible with a manual flick, so this is debug only.</li>
  * </ul>
  *
  * <p>Packet-level signals (Grim equivalents in brackets):
  * <ul>
  *   <li><b>invalid-face</b> (InvalidPlaceFace) — a placement face id outside 0..5.</li>
- *   <li><b>multi</b> (MultiPlace, 1.21.2+) — two placements in one client tick that differ in
- *       block, face or hit point. Vanilla can only repeat the same hit within a tick (queued clicks
- *       reuse the frame's hit result).</li>
+ *   <li><b>multi</b> (MultiPlace, 1.21.2+) — two same-hand uses on different confirmed full cube
+ *       targets or faces in one observed tick. Hand fallback and cursor-only changes are not scored.</li>
  *   <li><b>duplicate-rotation</b> (DuplicateRotPlace) — the yaw change sent right after a placement
  *       repeats the one after the previous placement to 0.0001 degrees while turning more than 2 degrees.
- *       Weak on its own; it only adds half a point to the buffer.</li>
+ *       Debug only; repeated manual turns can look the same.</li>
  * </ul>
  *
  * <p>Never judged: {@code insideBlock} placements, vehicles, gliding, creative/spectator (WORLD
@@ -86,6 +85,9 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
     private int tickPlaceY;
     private int tickPlaceZ;
     private BlockFace tickPlaceFace;
+    private InteractionHand tickPlaceHand;
+    private boolean tickPlaceStable;
+    private boolean multiSampled;
     private float tickCursorX;
     private float tickCursorY;
     private float tickCursorZ;
@@ -100,6 +102,8 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
     /** Lowest eye height of a player pose (swimming / crawling, 0.6 high box). UNCONFIRMED: 0.4. */
     public static final double MIN_EYE_HEIGHT = 0.4;
     public static final double DEFAULT_TOLERANCE = 0.05;
+    /** Covers the unsent component of the camera's position beyond the reported endpoints. */
+    private static final double EYE_POSITION_MARGIN = 0.03;
     public static final double DEFAULT_CURSOR_TOLERANCE = 0.02;
     public static final double DEFAULT_RAY_TOLERANCE = 0.25;
     public static final double DEFAULT_REACH_TOLERANCE = 0.3;
@@ -121,8 +125,7 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
 
     public static final CheckDescriptor DESCRIPTOR = CheckDescriptor.builder("scaffold", CheckCategory.WORLD)
             .displayName("Scaffold")
-            .description("Placements the pick ray cannot produce: hidden face, off-face hit point, "
-                    + "not looked at, out of reach, against air, silent rotation")
+            .description("Implausible block uses: hidden face, off-face hit point, out of reach or against air")
             .experimental(true)
             .defaults(CheckDefaults.of(CheckCategory.WORLD)
                     .withBufferLimit(2.0)
@@ -217,6 +220,7 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
         checkInvalidFace = options.getBoolean("check-invalid-face", true);
         checkMulti = options.getBoolean("check-multi", true);
         checkDuplicateRotation = options.getBoolean("check-duplicate-rotation", true);
+        onReset();
     }
 
     @Override
@@ -225,7 +229,8 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
                 .PLAYER_BLOCK_PLACEMENT) {
             onPlaceFaceId(new com.github.retrooper.packetevents.wrapper.play.client
                     .WrapperPlayClientPlayerBlockPlacement(event).getFaceId());
-        } else if (event.getPacketType() == com.github.retrooper.packetevents.protocol.packettype.PacketType.Play
+        } else if (event.getPacketType() == com.github.retrooper.packetevents.protocol.packettype.PacketType.Play.Client.ATTACK
+                || event.getPacketType() == com.github.retrooper.packetevents.protocol.packettype.PacketType.Play
                 .Client.INTERACT_ENTITY
                 && new WrapperPlayClientInteractEntity(event).getAction()
                 == WrapperPlayClientInteractEntity.InteractAction.ATTACK) {
@@ -250,23 +255,40 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
     }
 
     /** Several different placements in one client tick (multi). */
-    private void multiPlace(BlockInteraction interaction) {
-        boolean same = placedThisTick && interaction.blockX() == tickPlaceX && interaction.blockY() == tickPlaceY
-                && interaction.blockZ() == tickPlaceZ && interaction.face() == tickPlaceFace
-                && interaction.cursorX() == tickCursorX && interaction.cursorY() == tickCursorY
+    private boolean multiPlace(BlockInteraction interaction, boolean stable) {
+        if (!checkMulti || !player.tickEndMode() || player.clientVersion().isOlderThan(ClientVersion.V_1_21_2)
+                || inCombat()) {
+            return false;
+        }
+        boolean sameTarget = interaction.blockX() == tickPlaceX && interaction.blockY() == tickPlaceY
+                && interaction.blockZ() == tickPlaceZ && interaction.face() == tickPlaceFace;
+        boolean sameCursor = interaction.cursorX() == tickCursorX && interaction.cursorY() == tickCursorY
                 && interaction.cursorZ() == tickCursorZ;
-        if (checkMulti && placedThisTick && !same && player.tickEndMode() && !isExempt() && !inCombat()) {
-            flag(2.0, "signal=multi target=" + interaction.blockX() + "," + interaction.blockY() + ","
-                    + interaction.blockZ() + " previous=" + tickPlaceX + "," + tickPlaceY + "," + tickPlaceZ);
+        boolean score = false;
+        if (placedThisTick && (!sameTarget || !sameCursor)) {
+            String details = "signal=multi target=" + interaction.blockX() + "," + interaction.blockY() + ","
+                    + interaction.blockZ() + " previous=" + tickPlaceX + "," + tickPlaceY + "," + tickPlaceZ;
+            if (!sameTarget && stable && tickPlaceStable && interaction.hand() == tickPlaceHand) {
+                if (!multiSampled) {
+                    multiSampled = true;
+                    flag(2.0, details);
+                    score = true;
+                }
+            } else if (debugging()) {
+                debug(details + " (diagnostic only)");
+            }
         }
         placedThisTick = true;
         tickPlaceX = interaction.blockX();
         tickPlaceY = interaction.blockY();
         tickPlaceZ = interaction.blockZ();
         tickPlaceFace = interaction.face();
+        tickPlaceHand = interaction.hand();
+        tickPlaceStable = stable;
         tickCursorX = interaction.cursorX();
         tickCursorY = interaction.cursorY();
         tickCursorZ = interaction.cursorZ();
+        return score;
     }
 
     /** The same yaw change in the rotation sent after two placements (duplicate-rotation). */
@@ -279,7 +301,7 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
             return;
         }
         if (delta > DUPLICATE_MIN_YAW && Math.abs(delta - previous) < DUPLICATE_EPSILON) {
-            flag(0.5, "signal=duplicate-rotation yaw-delta=" + delta);
+            debug("signal=duplicate-rotation (diagnostic only) yaw-delta=" + delta);
         }
     }
 
@@ -291,6 +313,11 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
     protected void onReset() {
         pendingCount = 0;
         historySize = 0;
+        placedThisTick = false;
+        multiSampled = false;
+        placeAwaitingRotation = false;
+        lastPlacedYawDelta = Float.NaN;
+        lastPlaceTick = Long.MIN_VALUE / 2;
         lastAttackTick = Long.MIN_VALUE / 2;
         java.util.Arrays.fill(ownPlacedTick, Long.MIN_VALUE / 2);
     }
@@ -299,11 +326,13 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
 
     @Override
     public void onBlockInteraction(BlockInteraction interaction) {
-        if (interaction.kind() != BlockInteraction.Kind.PLACE || interaction.insideBlock()) {
+        if (interaction.kind() != BlockInteraction.Kind.PLACE) {
             return;
         }
-        multiPlace(interaction);
-        placeAwaitingRotation = true;
+        if (interaction.insideBlock() || isExempt() || player.vehicle().inVehicle() || player.pose().gliding()) {
+            placedThisTick = false;
+            return;
+        }
         long tick = player.clientTicks();
         int bx = interaction.blockX();
         int by = interaction.blockY();
@@ -311,25 +340,33 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
         BlockFace face = interaction.face();
         boolean own = recentlyPlacedByPlayer(bx, by, bz, tick);
         rememberOwnPlacement(bx, by, bz, face, tick);
-        lastPlaceTick = tick;
-        if (isExempt()) {
-            return;
-        }
         MovementState movement = player.movement();
-        if (!movement.positionKnown() || player.pose().gliding()) {
+        if (!movement.previousPositionKnown() || player.attributes().pending() || player.attributes().scale() != 1.0) {
+            placedThisTick = false;
             return;
         }
         WorldMirror world = player.component(worldKey);
-        if (world.pending().intersects(bx, by, bz, bx, by, bz)) {
+        boolean pending = world.pending().intersects(bx - 1, by - 1, bz - 1, bx + 1, by + 1, bz + 1);
+        BlockSnapshot block = pending ? BlockSnapshot.UNKNOWN : world.getBlock(bx, by, bz);
+        boolean fullCube = !own && OpaqueCubes.occludes(block);
+        if (multiPlace(interaction, fullCube)) {
             return;
         }
-        BlockSnapshot block = world.getBlock(bx, by, bz);
+
+        boolean watched = debugging();
+        if (watched) {
+            placeAwaitingRotation = true;
+            lastPlaceTick = tick;
+        }
 
         if (checkAir && !own && block.known() && unclickable(block.key())) {
             flag(AIR_WEIGHT, "signal=air target=" + bx + "," + by + "," + bz + " block=" + block.key().value());
             return;
         }
-        if (checkReach && !player.attributes().pending()) {
+        if (!fullCube) {
+            return;
+        }
+        if (checkReach) {
             double range = player.attributes().blockInteractionRange();
             double distance = closestDistance(bx, by, bz, movement);
             if (distance > range + reachTolerance) {
@@ -338,11 +375,9 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
                 return;
             }
         }
-        if (!OpaqueCubes.occludes(block)) {
-            return;
-        }
-        if (checkFace && !faceVisible(face, bx, by, bz, movement.x(), movement.y(), movement.z(), tolerance)
-                && !faceVisible(face, bx, by, bz, movement.lastX(), movement.lastY(), movement.lastZ(), tolerance)) {
+        double faceTolerance = tolerance + EYE_POSITION_MARGIN;
+        if (checkFace && !faceVisible(face, bx, by, bz, movement.x(), movement.y(), movement.z(), faceTolerance)
+                && !faceVisible(face, bx, by, bz, movement.lastX(), movement.lastY(), movement.lastZ(), faceTolerance)) {
             flag(1.0, "signal=face face=" + face + " target=" + bx + "," + by + "," + bz
                     + " feet=" + VisibilityOptions.number(movement.x()) + "," + VisibilityOptions.number(movement.y())
                     + "," + VisibilityOptions.number(movement.z()));
@@ -354,11 +389,8 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
                     + " cursor=" + interaction.cursorX() + "," + interaction.cursorY() + "," + interaction.cursorZ());
             return;
         }
-        // The scale attribute moves the eye; the ray model assumes vanilla eye heights.
-        if (checkRay && movement.rotationKnown() && axis(face) >= 0
-                && !player.attributes().pending() && player.attributes().scale() == 1.0) {
+        if (watched && checkRay && movement.rotationKnown() && axis(face) >= 0) {
             queueRay(interaction, movement);
-            return;
         }
         lowerBuffer();
     }
@@ -371,30 +403,18 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
     }
 
     private double closestDistance(int bx, int by, int bz, MovementState movement) {
-        double best = Double.MAX_VALUE;
-        for (int i = 0; i < EYE_STEPS; i++) {
-            double t = (double) i / (EYE_STEPS - 1);
-            double x = movement.lastX() + (movement.x() - movement.lastX()) * t;
-            double y = movement.lastY() + (movement.y() - movement.lastY()) * t;
-            double z = movement.lastZ() + (movement.z() - movement.lastZ()) * t;
-            // The eye can sit anywhere between the lowest pose and standing height.
-            double dx = axisDistance(x, bx, bx + 1.0);
-            double dz = axisDistance(z, bz, bz + 1.0);
-            double dy = Math.min(axisDistance(y + MAX_EYE_HEIGHT, by, by + 1.0),
-                    axisDistance(y + MIN_EYE_HEIGHT, by, by + 1.0));
-            if (y + MIN_EYE_HEIGHT <= by + 1.0 && y + MAX_EYE_HEIGHT >= by) {
-                dy = 0.0;
-            }
-            best = Math.min(best, Math.sqrt(dx * dx + dy * dy + dz * dz));
-        }
-        return best;
+        // The bounding envelope gives a lower bound for *all* interpolated eyes, not just
+        // a handful of sampled points that might miss the closest approach.
+        double dx = axisGap(movement.lastX(), movement.x(), 0.0, 0.0, bx);
+        double dy = axisGap(movement.lastY(), movement.y(), MIN_EYE_HEIGHT, MAX_EYE_HEIGHT, by);
+        double dz = axisGap(movement.lastZ(), movement.z(), 0.0, 0.0, bz);
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
 
-    private static double axisDistance(double value, double min, double max) {
-        if (value < min) {
-            return min - value;
-        }
-        return value > max ? value - max : 0.0;
+    private static double axisGap(double from, double to, double minOffset, double maxOffset, int block) {
+        double min = Math.min(from, to) + minOffset - EYE_POSITION_MARGIN;
+        double max = Math.max(from, to) + maxOffset + EYE_POSITION_MARGIN;
+        return Math.max(0.0, Math.max(block - max, min - (block + 1.0)));
     }
 
     private boolean recentlyPlacedByPlayer(int x, int y, int z, long tick) {
@@ -459,10 +479,15 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
     @Override
     public void onClientTick() {
         placedThisTick = false;
+        multiSampled = false;
         placeAwaitingRotation = false;
         if (pendingCount > 0) {
-            MovementState movement = player.movement();
-            judgePending(movement.yaw(), movement.pitch());
+            if (debugging() && !isExempt()) {
+                MovementState movement = player.movement();
+                judgePending(movement.yaw(), movement.pitch());
+            } else {
+                pendingCount = 0;
+            }
         }
     }
 
@@ -472,12 +497,10 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
         for (int i = 0; i < count; i++) {
             double miss = rayMiss(i, nextYaw, nextPitch);
             if (miss > rayTolerance) {
-                flag(1.0, "signal=ray face=" + pendingFace[i] + " target=" + pendingX[i] + "," + pendingY[i]
+                debug("signal=ray (diagnostic only) face=" + pendingFace[i] + " target=" + pendingX[i] + "," + pendingY[i]
                         + "," + pendingZ[i] + " miss=" + VisibilityOptions.number(miss)
                         + " yaw=" + VisibilityOptions.number(pendingYaw[i])
                         + " pitch=" + VisibilityOptions.number(pendingPitch[i]));
-            } else {
-                lowerBuffer();
             }
         }
     }
@@ -564,14 +587,15 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
 
     @Override
     public void onRotation(LookChange change) {
-        if (pendingCount > 0) {
-            // The rotation sent right after the placement bounds how far the camera turned.
-            judgePending(change.toYaw(), change.toPitch());
-        }
-        if (change.teleport() || player.vehicle().inVehicle()) {
+        if (change.teleport() || player.vehicle().inVehicle() || isExempt() || !debugging()) {
+            pendingCount = 0;
             historySize = 0;
             placeAwaitingRotation = false;
+            lastPlacedYawDelta = Float.NaN;
             return;
+        }
+        if (pendingCount > 0) {
+            judgePending(change.toYaw(), change.toPitch());
         }
         if (placeAwaitingRotation) {
             duplicateRotation(Math.abs(change.wrappedDeltaYaw()));
@@ -633,7 +657,7 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
                 continue;
             }
             snapConsumed = rotationCount - 1;
-            flag(1.0, "signal=snap away=" + VisibilityOptions.number(jump) + " miss="
+            debug("signal=snap (diagnostic only) away=" + VisibilityOptions.number(jump) + " miss="
                     + VisibilityOptions.number(returned) + " held=" + (tick - historyTick[away]));
             return;
         }
@@ -656,6 +680,7 @@ public final class ScaffoldCheck extends Check implements BlockCheck, RotationCh
         }
         if (raiseBuffer(weight)) {
             violation(details);
+            resetBuffer();
         }
     }
 

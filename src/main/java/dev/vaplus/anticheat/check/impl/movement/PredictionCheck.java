@@ -21,13 +21,15 @@ import dev.vaplus.anticheat.simulation.SimulationResult;
  * positions, so the same hack accumulates linearly (0.005/tick becomes 0.15 blocks after 30 ticks).
  *
  * <p>Only packets the engine explained ({@code COMPLETE}) and chains of at least {@code min-ticks}
- * count; skipped packets, teleports and hard desyncs restart the chain and are never judged. The
- * threshold is a TUNING value, deliberately above float drift and below one block.
+ * count. Subtract the accumulated uncertainty, and only score new peaks of the remaining drift.
+ * A single unexplained step followed by ordinary movement is not repeated evidence.
  */
 public final class PredictionCheck extends Check implements PositionCheck {
 
     public static final double DEFAULT_CUMULATIVE_THRESHOLD = 0.15;
     public static final int DEFAULT_MIN_TICKS = 5;
+    /** Ignore float jitter while the residual hovers around an old peak. */
+    private static final double MIN_NEW_DRIFT = 0.001;
 
     public static final CheckDescriptor DESCRIPTOR = CheckDescriptor.builder("prediction", CheckCategory.MOVEMENT)
             .displayName("Prediction")
@@ -43,6 +45,8 @@ public final class PredictionCheck extends Check implements PositionCheck {
 
     private double threshold = DEFAULT_CUMULATIVE_THRESHOLD;
     private int minTicks = DEFAULT_MIN_TICKS;
+    private int lastTicks;
+    private double peakDrift;
 
     public PredictionCheck(PlayerData player) {
         super(player, DESCRIPTOR);
@@ -56,33 +60,54 @@ public final class PredictionCheck extends Check implements PositionCheck {
         threshold = Double.isFinite(configured) && configured > 0.0 ? configured : DEFAULT_CUMULATIVE_THRESHOLD;
         int ticks = options.getInt("min-ticks", DEFAULT_MIN_TICKS);
         minTicks = Math.max(2, Math.min(200, ticks));
+        onReset();
+    }
+
+    @Override
+    protected void onReset() {
+        lastTicks = 0;
+        peakDrift = 0.0;
+        resetBuffer();
     }
 
     @Override
     public void onPosition(MovementUpdate update) {
         SimulationResult simulation = player.simulation();
-        if (!simulation.complete() || simulation.cumulativeTicks() < minTicks) {
-            lowerBuffer();
+        int ticks = simulation.cumulativeTicks();
+        if (isExempt() || !simulation.complete() || ticks <= 0) {
+            onReset();
             return;
         }
-        double offset = simulation.cumulativeOffset();
-        if (debugging()) {
-            debug("cumulative=" + VisibilityNumbers.number(offset)
-                    + " ticks=" + simulation.cumulativeTicks()
-                    + " limit=" + VisibilityNumbers.number(threshold)
-                    + " buffer=" + VisibilityNumbers.number(buffer()));
+        if (lastTicks > 0 && ticks != lastTicks + simulation.ticksSimulated()) {
+            onReset();
         }
-        if (offset > threshold) {
+        lastTicks = ticks;
+        double offset = simulation.cumulativeOffset();
+        double uncertainty = simulation.cumulativeUncertainty();
+        double drift = Math.max(0.0, offset - uncertainty);
+        boolean growing = drift > peakDrift + MIN_NEW_DRIFT;
+        if (growing) {
+            peakDrift = drift;
+        }
+        if (debugging()) {
+            debug(details(offset, uncertainty, drift, ticks) + " growing=" + growing);
+        }
+        if (ticks >= minTicks && growing && drift > threshold) {
             if (raiseBuffer(1.0)) {
-                violation("cumulative=" + VisibilityNumbers.number(offset)
-                        + " ticks=" + simulation.cumulativeTicks()
-                        + " limit=" + VisibilityNumbers.number(threshold)
-                        + " buffer=" + VisibilityNumbers.number(buffer()));
+                violation(details(offset, uncertainty, drift, ticks));
                 resetBuffer();
             }
         } else {
             lowerBuffer();
         }
+    }
+
+    private String details(double offset, double uncertainty, double drift, int ticks) {
+        return "cumulative=" + VisibilityNumbers.number(offset)
+                + " uncertainty=" + VisibilityNumbers.number(uncertainty)
+                + " drift=" + VisibilityNumbers.number(drift)
+                + " ticks=" + ticks + " limit=" + VisibilityNumbers.number(threshold)
+                + " buffer=" + VisibilityNumbers.number(buffer());
     }
 
     /** Small local formatter (keeps the hot path free of MessageFormat). */

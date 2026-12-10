@@ -25,6 +25,7 @@ public final class PredictionState {
     /** {@code positionPackets} of the last packet the engine saw, and its tick count. */
     long lastSeenPositionPackets = -1;
     int lastSeenTicks;
+    long lastSeenClientTick = -1;
 
     /** Chained predicted position after the last completed packet (position-domain accuracy). */
     boolean chainSeeded;
@@ -34,6 +35,7 @@ public final class PredictionState {
     long chainPositionPackets = -1;
     int chainEpoch;
     int chainTicks;
+    double chainUncertainty;
 
     long attributeVersion = -1;
     double movementSpeedNoSprint;
@@ -66,7 +68,7 @@ public final class PredictionState {
         return chainSeeded && chainPositionPackets == positionPackets - 1 && chainEpoch == worldEpoch;
     }
 
-    void chain(double x, double y, double z, long positionPackets, int worldEpoch, int ticks) {
+    void chain(double x, double y, double z, long positionPackets, int worldEpoch, int ticks, double uncertainty) {
         chainSeeded = true;
         chainX = x;
         chainY = y;
@@ -74,6 +76,7 @@ public final class PredictionState {
         chainPositionPackets = positionPackets;
         chainEpoch = worldEpoch;
         chainTicks = ticks;
+        chainUncertainty = uncertainty;
     }
 
     void invalidateChain() {

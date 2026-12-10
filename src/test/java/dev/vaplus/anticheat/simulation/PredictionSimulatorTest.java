@@ -131,6 +131,35 @@ class PredictionSimulatorTest {
         }
 
         @Test
+        void positionChainSumsUncertaintyAndRestartsAfterAnExtraPosition() {
+            ReplayScenario s = ReplayScenario.create().platform(VanillaBlocks.STONE, 63, 4).tickEndMode();
+            s.spawn(0.5, 64.0, 0.5, 0f);
+            s.settle();
+
+            SimulationResult first = s.move(0, 0, 0);
+            assertExplained(first);
+            assertEquals(1, first.cumulativeTicks());
+            double firstUncertainty = first.uncertainty();
+            assertEquals(firstUncertainty, first.cumulativeUncertainty(), EPS);
+
+            SimulationResult second = s.move(0, 0, 0);
+            assertExplained(second);
+            assertEquals(2, second.cumulativeTicks());
+            assertEquals(firstUncertainty + second.uncertainty(), second.cumulativeUncertainty(), EPS);
+
+            // This overload sends the position without a client tick end in between.
+            SimulationResult extra = s.move(0, 0, 0, true);
+            assertExplained(extra);
+            assertEquals(0, extra.cumulativeTicks());
+            assertEquals(0.0, extra.cumulativeUncertainty());
+
+            SimulationResult restarted = s.move(0, 0, 0);
+            assertExplained(restarted);
+            assertEquals(1, restarted.cumulativeTicks());
+            assertEquals(restarted.uncertainty(), restarted.cumulativeUncertainty(), EPS);
+        }
+
+        @Test
         @DisplayName("yaw rotates the input: facing west (yaw 90) walks towards -x")
         void yawRotation() {
             ReplayScenario s = ReplayScenario.create().platform(VanillaBlocks.STONE, 63, 4);

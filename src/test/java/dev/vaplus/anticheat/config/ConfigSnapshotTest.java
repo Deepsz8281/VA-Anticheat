@@ -3,6 +3,7 @@ package dev.vaplus.anticheat.config;
 import dev.vaplus.anticheat.check.CheckCategory;
 import dev.vaplus.anticheat.check.CheckDescriptor;
 import dev.vaplus.anticheat.check.CheckSettings;
+import dev.vaplus.anticheat.check.impl.combat.CobwebCoverCheck;
 import dev.vaplus.anticheat.testutil.Configs;
 import dev.vaplus.anticheat.violation.ActionThreshold;
 import dev.vaplus.anticheat.violation.ViolationAction;
@@ -46,6 +47,29 @@ class ConfigSnapshotTest {
 
     private static boolean anyContains(List<String> warnings, String text) {
         return warnings.stream().anyMatch(warning -> warning.contains(text));
+    }
+
+    @Test
+    void cobwebMeleeRuleDefaultsToOnAndCanBeDisabled() {
+        assertTrue(snapshot("").global().blockAttacksThroughCobwebs());
+        assertTrue(Configs.bundledConfig().getBoolean("combat-rules.block-attacks-through-cobwebs"));
+        assertFalse(snapshot("""
+                combat-rules:
+                  block-attacks-through-cobwebs: false
+                """).global().blockAttacksThroughCobwebs());
+    }
+
+    @Test
+    void cobwebCoverDefaultsToNormalAlertsWithoutPunishmentsEvenInOldConfigs() {
+        ConfigSnapshot bundled = SettingsParser.parse(Configs.bundledConfig());
+        for (ConfigSnapshot config : List.of(snapshot(""), bundled)) {
+            CheckSettings settings = config.resolve(CobwebCoverCheck.DESCRIPTOR);
+            assertTrue(config.global().blockAttacksThroughCobwebs());
+            assertTrue(settings.enabled());
+            assertEquals(1.0, settings.alertVl());
+            assertFalse(settings.options().getBoolean("log-only", false));
+            assertTrue(settings.actions().isEmpty(), "must not inherit the combat punishment profile");
+        }
     }
 
     @Test

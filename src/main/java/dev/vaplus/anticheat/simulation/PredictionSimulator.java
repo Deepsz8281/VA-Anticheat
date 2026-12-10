@@ -136,6 +136,8 @@ public final class PredictionSimulator implements MovementSimulator {
      * TUNING (not a vanilla value): well above any modelled float drift, well below a teleport.
      */
     public static final double MAX_CUMULATIVE_OFFSET = 0.5;
+    /** Re-anchor periodically so an old legitimate residual or uncertainty does not live forever. */
+    private static final int MAX_CUMULATIVE_TICKS = 240;
     /**
      * Per-packet residual below which the next seed stays engine-owned. TUNING: above float drift
      * (1e-6) and below the smallest meaningful hack step; larger residuals fold back into the seed.
@@ -196,6 +198,7 @@ public final class PredictionSimulator implements MovementSimulator {
         }
         state.lastSeenPositionPackets = positionPackets;
         state.lastSeenTicks = update.elapsedTicks();
+        state.lastSeenClientTick = player.clientTicks();
     }
 
     /** @return {@code null} when {@code out} was completed, otherwise the skip reason */
@@ -486,8 +489,9 @@ public final class PredictionSimulator implements MovementSimulator {
             out.completeVelocity(0, bestVelocity, Double.NaN, Double.NaN, 0.0, 0.0);
         }
         velocity.consume(bestVelocity);
+        boolean extraPosition = player.tickEndMode() && state.lastSeenClientTick == player.clientTicks();
         updateChain(state, update, positionPackets, epoch, ticks,
-                bestX, bestY, bestZ, bestIndex >= 0, out);
+                bestX, bestY, bestZ, extraPosition, out);
 
         // Seed ownership (detection-strength fix): a small residual means the prediction explained
         // the tick, so the next seed stays engine-owned (predicted last-tick motion). A constant
@@ -514,20 +518,27 @@ public final class PredictionSimulator implements MovementSimulator {
      * position. A constant per-tick excess (a speed/fly hack below the per-packet tolerance) then
      * accumulates linearly instead of being reset to the client's value every tick. The chain is
      * only extended while packets are directly consecutive and in the same world epoch; skips,
-     * teleports and hard desyncs restart it.
+     * teleports, extra movements within an observed tick and hard desyncs restart it.
      */
     private static void updateChain(PredictionState state, MovementUpdate update, long positionPackets,
                                     int epoch, int ticks, double predictedX, double predictedY,
-                                    double predictedZ, boolean predicted, SimulationResult out) {
+                                    double predictedZ, boolean extraPosition, SimulationResult out) {
+        if (extraPosition) {
+            state.invalidateChain();
+            out.completeCumulative(0.0, 0, 0.0);
+            return;
+        }
         double expectedX;
         double expectedY;
         double expectedZ;
         int chainTicks;
-        if (state.chainValidFor(positionPackets, epoch)) {
+        double chainUncertainty = out.uncertainty() + BASE_UNCERTAINTY * (ticks - 1);
+        if (state.chainValidFor(positionPackets, epoch) && state.chainTicks + ticks <= MAX_CUMULATIVE_TICKS) {
             expectedX = state.chainX + predictedX;
             expectedY = state.chainY + predictedY;
             expectedZ = state.chainZ + predictedZ;
             chainTicks = state.chainTicks + ticks;
+            chainUncertainty += state.chainUncertainty;
         } else {
             expectedX = update.fromX() + predictedX;
             expectedY = update.fromY() + predictedY;
@@ -542,11 +553,11 @@ public final class PredictionSimulator implements MovementSimulator {
             // Teleport-like desync (or an unmodelled impulse the gate did not catch): restart the
             // chain, the per-packet checks own this situation.
             state.invalidateChain();
-            out.completeCumulative(0.0, 0);
+            out.completeCumulative(0.0, 0, 0.0);
             return;
         }
-        state.chain(expectedX, expectedY, expectedZ, positionPackets, epoch, chainTicks);
-        out.completeCumulative(cumulative, chainTicks);
+        state.chain(expectedX, expectedY, expectedZ, positionPackets, epoch, chainTicks, chainUncertainty);
+        out.completeCumulative(cumulative, chainTicks, chainUncertainty);
     }
 
     /** Per-player conditions the engine does not model. */

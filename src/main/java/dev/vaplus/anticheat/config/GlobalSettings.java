@@ -9,10 +9,12 @@ package dev.vaplus.anticheat.config;
  * @param setbackBlockMovement {@code setback.block-movement}: drop the client's position packets
  *                          while one of our own setbacks waits for its confirmation (Grim
  *                          SetbackBlocker), so the server never applies the moves we pull back
- * @param combatMitigationMillis {@code mitigation.combat.duration}: after a combat violation at or
- *                          above {@code combatMitigationVl} (not in shadow mode), the player's attacks
+ * @param combatMitigationMillis {@code mitigation.combat.duration}: after an eligible combat violation
+ *                          at or above {@code combatMitigationVl} (not in shadow mode), the player's attacks
  *                          are dropped for this long; 0 disables the mitigation
  * @param combatMitigationVl {@code mitigation.combat.min-vl}
+ * @param blockAttacksThroughCobwebs {@code combat-rules.block-attacks-through-cobwebs}: reject melee
+ *                          through confirmed cobweb cover; direct attempts can be flagged by CobwebCover
  */
 public record GlobalSettings(
         boolean alertsEnableOnJoin,
@@ -30,7 +32,8 @@ public record GlobalSettings(
         long setbackWindowMillis,
         boolean setbackBlockMovement,
         long combatMitigationMillis,
-        double combatMitigationVl) {
+        double combatMitigationVl,
+        boolean blockAttacksThroughCobwebs) {
 
     public static final long MIN_HEARTBEAT_MILLIS = 10L;
     /**
@@ -66,6 +69,19 @@ public record GlobalSettings(
     public static final long DEFAULT_COMBAT_MITIGATION_MILLIS = 1_500L;
     /** Default violation level from which a combat violation starts the mitigation. */
     public static final double DEFAULT_COMBAT_MITIGATION_VL = 2.0;
+
+    /** Settings without the cobweb gameplay rule toggle; the rule stays enabled. */
+    public GlobalSettings(boolean alertsEnableOnJoin, boolean alertsToConsole, long alertMinIntervalMillis,
+                          long heartbeatIntervalMillis, long ackTimeoutMillis, boolean setbacksEnabled,
+                          long setbackCooldownMillis, boolean profilingEnabled, int logEntriesPerPlayer,
+                          int logMaxPlayers, boolean serverTickMarkers, int setbackConfirmations,
+                          long setbackWindowMillis, boolean setbackBlockMovement, long combatMitigationMillis,
+                          double combatMitigationVl) {
+        this(alertsEnableOnJoin, alertsToConsole, alertMinIntervalMillis, heartbeatIntervalMillis, ackTimeoutMillis,
+                setbacksEnabled, setbackCooldownMillis, profilingEnabled, logEntriesPerPlayer, logMaxPlayers,
+                serverTickMarkers, setbackConfirmations, setbackWindowMillis, setbackBlockMovement,
+                combatMitigationMillis, combatMitigationVl, true);
+    }
 
     /** Settings without the combat mitigation; it uses its defaults. */
     public GlobalSettings(boolean alertsEnableOnJoin, boolean alertsToConsole, long alertMinIntervalMillis,

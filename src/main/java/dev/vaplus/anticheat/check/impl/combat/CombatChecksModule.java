@@ -18,8 +18,8 @@ import java.util.Objects;
  *
  * <p>Installed after {@code VisibilityChecksModule} (it resolves that module's
  * {@link NearbyPlayers} component) and after {@code SimulationModule} (world mirror). Combat checks
- * only judge targets the server actually sent to the viewer, so an entity the client cannot see
- * never produces a flag.
+ * that judge packets only consider targets the server actually sent to the viewer.
+ * {@link CobwebCoverCheck} instead reports the server-side cobweb rule.
  */
 public final class CombatChecksModule implements AnticheatModule {
 
@@ -60,6 +60,7 @@ public final class CombatChecksModule implements AnticheatModule {
         context.registerCheck(AutoPotCheck.DESCRIPTOR, AutoPotCheck::new);
         context.registerCheck(CrystalAuraCheck.DESCRIPTOR, CrystalAuraCheck::new);
         context.registerCheck(KillauraModelCheck.DESCRIPTOR, player -> new KillauraModelCheck(player, tracked));
+        context.registerCheck(CobwebCoverCheck.DESCRIPTOR, CobwebCoverCheck::new);
     }
 
     /** Descriptors in registration order (tests, diagnostics). */
@@ -69,6 +70,6 @@ public final class CombatChecksModule implements AnticheatModule {
                 CriticalsCheck.DESCRIPTOR, MaceCheck.DESCRIPTOR, AimCheck.DESCRIPTOR,
                 SilentRotationCheck.DESCRIPTOR, InteractCheck.DESCRIPTOR, BaritoneCheck.DESCRIPTOR,
                 KeepSprintCheck.DESCRIPTOR, AutoPotCheck.DESCRIPTOR, CrystalAuraCheck.DESCRIPTOR,
-                InteractReachCheck.DESCRIPTOR, KillauraModelCheck.DESCRIPTOR};
+                InteractReachCheck.DESCRIPTOR, KillauraModelCheck.DESCRIPTOR, CobwebCoverCheck.DESCRIPTOR};
     }
 }

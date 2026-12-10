@@ -2,6 +2,7 @@ package dev.vaplus.anticheat.check.impl.packet;
 
 import com.github.retrooper.packetevents.event.PacketReceiveEvent;
 import com.github.retrooper.packetevents.event.PacketSendEvent;
+import com.github.retrooper.packetevents.manager.server.ServerVersion;
 import com.github.retrooper.packetevents.protocol.entity.data.EntityData;
 import com.github.retrooper.packetevents.protocol.entity.data.EntityDataTypes;
 import com.github.retrooper.packetevents.protocol.entity.pose.EntityPose;
@@ -9,6 +10,7 @@ import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.protocol.packettype.PacketTypeCommon;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.player.GameMode;
+import com.github.retrooper.packetevents.protocol.player.InteractionHand;
 import com.github.retrooper.packetevents.protocol.world.Location;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientClientStatus;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientEntityAction;
@@ -16,6 +18,7 @@ import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientHe
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientKeepAlive;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerAbilities;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerFlying;
+import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientResourcePackStatus;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientUseItem;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerChangeGameState;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityMetadata;
@@ -32,14 +35,19 @@ import dev.vaplus.anticheat.check.CheckSettings;
 import dev.vaplus.anticheat.check.ClientTickCheck;
 import dev.vaplus.anticheat.check.OutboundPacketCheck;
 import dev.vaplus.anticheat.check.PacketCheck;
+import dev.vaplus.anticheat.module.ComponentKey;
 import dev.vaplus.anticheat.player.PlayerData;
 import dev.vaplus.anticheat.player.state.ExemptionCause;
 import dev.vaplus.anticheat.player.state.MovementState;
 import dev.vaplus.anticheat.player.state.PoseState;
+import dev.vaplus.anticheat.player.state.ResourcePackHistory;
 import dev.vaplus.anticheat.world.BlockInteraction;
+import dev.vaplus.anticheat.world.mirror.BlockSnapshot;
+import dev.vaplus.anticheat.world.mirror.WorldMirror;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * BadPackets: protocol-level sanity that vanilla tolerates but no real client produces.
@@ -65,13 +73,17 @@ import java.util.Locale;
  *       The client sends its position at least every 20 ticks (20 for 1.8 and older).</li>
  *   <li>{@code duplicate-sprint} / {@code duplicate-sneak} (F, G): start sprinting while already
  *       sprinting, stop while not sprinting (same for sneaking). The client only sends changes.</li>
- *   <li>{@code sequence} (H, 1.19+ clients): block placements, item uses and dig start/finish carry
+ *   <li>{@code sequence} (H, native 1.19+ protocol): block placements, item uses and dig start/finish carry
  *       a client counter that only grows; a repeated or smaller value, or a non-zero value on a dig
  *       cancel, is crafted. Only going backwards is judged, so packets other plugins drop can never
  *       cause a flag.</li>
+ *   <li>{@code anchor-sequence}: a zero-sequence main-hand use on a confirmed respawn anchor.
+ *       This is a more specific label for the same kind of violation, not a second sample.</li>
+ *   <li>{@code pack-spoof}: an accept/load pair for the player's UUID, not an offered pack ID.
+ *       Only judged with a complete observed offer history and a matching client/server protocol.</li>
  *   <li>{@code abilities} (I): the client claims to fly although the server does not allow flight.</li>
  *   <li>{@code use-rotation} (J, 1.21.2+ clients): the rotation inside a use-item packet differs from
- *       the rotation the same tick's movement packet reports.</li>
+ *       both the last reported look at item use and the look at tick end.</li>
  *   <li>{@code spectate} (K): spectating an entity outside spectator mode.</li>
  *   <li>{@code respawn} (M): respawn request while alive (end credits and a grace after the last
  *       respawn are excused).</li>
@@ -87,7 +99,7 @@ import java.util.Locale;
  *   <li>{@code duplicate-input} (Z, 1.21.2+ clients): two player-input packets in one client tick.</li>
  *   <li>{@code duplicate-look} (Grim AimDuplicateLook, 1.21.2+ clients): a rotation packet that
  *       repeats the previous rotation exactly. The client only sends its rotation when it changed;
- *       teleport answers, server-set rotations and riders are excused.</li>
+ *       teleport answers, server-set rotations, pre-use resyncs and riders are excused.</li>
  *   <li>{@code yaw-wrap} (Grim AimModulo360): a yaw jump of more than 320 degrees right after a
  *       calm tick (below 30 degrees), while the yaw stays within +-360. Aim modules that wrap the
  *       yaw instead of turning produce it; a mouse does not.</li>
@@ -118,7 +130,7 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     static final double LIKELY = 1.0;
     /** Consecutive ticks of sprint+sneak before the pose check flags. */
     static final int SPRINT_SNEAK_GRACE = 4;
-    /** Degrees of rotation difference tolerated between a USE_ITEM and the tick's movement. */
+    /** Degrees of rotation difference tolerated between a USE_ITEM and a reported look. */
     static final float USE_ROTATION_TOLERANCE = 5.0f;
     private static final float USE_ROTATION_TOLERANCE_SQ = USE_ROTATION_TOLERANCE * USE_ROTATION_TOLERANCE;
 
@@ -148,6 +160,8 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     private boolean checkDuplicateSprint = true;
     private boolean checkDuplicateSneak = true;
     private boolean checkSequence = true;
+    private boolean checkAnchorSequence = true;
+    private boolean checkPackSpoof = true;
     private boolean checkAbilities = true;
     private boolean checkUseRotation = true;
     private boolean checkSpectate = true;
@@ -159,6 +173,7 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     private boolean checkSlowMove = true;
     private boolean checkInputActions = true;
     private boolean checkDuplicateInput = true;
+    private final ComponentKey<WorldMirror> worldKey;
 
     private long rateWindowStart;
     private int rateWindowCount;
@@ -175,6 +190,7 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
 
     // A
     private int lastSlot = -1;
+    private long slotResetAtNanos = Long.MIN_VALUE / 2;
     // C
     private boolean inBed;
     private long wokeAtNanos = Long.MIN_VALUE / 2;
@@ -188,6 +204,7 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     // H
     private int lastSequence;
     private boolean sequenceRestart;
+    private boolean nativeSequence;
     // J
     private boolean useRotationPending;
     private float useYaw;
@@ -210,6 +227,11 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     private int ticksSincePosition = Integer.MAX_VALUE / 2;
     private boolean slowMoveBaseline;
     private int teleportSkip;
+    // A full movement packet can be vanilla's pre-USE_ITEM re-sync, not an ordinary tick move.
+    private boolean fullMovementPending;
+    private String pendingSlowMove;
+    private String pendingDuplicateLook;
+    private boolean lookResync;
     // aim
     private boolean checkDuplicateLook = true;
     private boolean checkYawWrap = true;
@@ -223,7 +245,12 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     private int inputsThisTick;
 
     public BadPacketsCheck(PlayerData player) {
+        this(player, null);
+    }
+
+    BadPacketsCheck(PlayerData player, ComponentKey<WorldMirror> worldKey) {
         super(player, DESCRIPTOR);
+        this.worldKey = worldKey;
         onSettingsApplied(settings());
     }
 
@@ -243,6 +270,8 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
         checkDuplicateSprint = options.getBoolean("check-duplicate-sprint", true);
         checkDuplicateSneak = options.getBoolean("check-duplicate-sneak", true);
         checkSequence = options.getBoolean("check-sequence", true);
+        checkAnchorSequence = options.getBoolean("check-anchor-sequence", true);
+        checkPackSpoof = options.getBoolean("check-pack-spoof", true);
         checkAbilities = options.getBoolean("check-abilities", true);
         checkUseRotation = options.getBoolean("check-use-rotation", true);
         checkSpectate = options.getBoolean("check-spectate", true);
@@ -257,11 +286,13 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
         checkDuplicateInput = options.getBoolean("check-duplicate-input", true);
         checkDuplicateLook = options.getBoolean("check-duplicate-look", true);
         checkYawWrap = options.getBoolean("check-yaw-wrap", true);
+        clearFullMovement();
     }
 
     @Override
     protected void onReset() {
         digActive = false;
+        lastSlot = -1;
         rateWindowCount = 0;
         rateWindowStart = 0L;
         rateWindowClock = 0L;
@@ -295,11 +326,16 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
         } else if (type == PacketType.Play.Client.KEEP_ALIVE) {
             onKeepAliveReceived(new WrapperPlayClientKeepAlive(event).getId());
         } else if (type == PacketType.Play.Client.USE_ITEM) {
+            onUseItem();
             if (checkUseRotation && player.tickEndMode()
                     && player.clientVersion().isNewerThanOrEquals(ClientVersion.V_1_21)) {
                 WrapperPlayClientUseItem packet = new WrapperPlayClientUseItem(event);
                 onUseItemRotation(packet.getYaw(), packet.getPitch());
             }
+        } else if (type == PacketType.Play.Client.RESOURCE_PACK_STATUS && checkPackSpoof
+                && player.resourcePackHistory() != null && nativeProtocol(event.getServerVersion())) {
+            WrapperPlayClientResourcePackStatus status = new WrapperPlayClientResourcePackStatus(event);
+            onPackStatus(status.getPackId(), status.getResult());
         } else if (type == PacketType.Play.Client.PLAYER_INPUT) {
             onPlayerInput();
         } else if (type == PacketType.Play.Client.TELEPORT_CONFIRM) {
@@ -314,6 +350,7 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     }
 
     private void onMovementPacket(PacketReceiveEvent event, boolean hasPosition) {
+        startMovement(event.getPacketType() == PacketType.Play.Client.PLAYER_POSITION_AND_ROTATION);
         WrapperPlayClientPlayerFlying packet = null;
         if (event.getPacketType() != PacketType.Play.Client.PLAYER_FLYING
                 && event.getPacketType() != PacketType.Play.Client.PLAYER_POSITION) {
@@ -364,12 +401,57 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
 
     /** Hotbar selection: outside 0..8, or the slot that is already selected (A). */
     void onHeldSlot(int slot) {
-        if (checkSlot && (slot < 0 || slot > 8)) {
-            flag(SURE, "held-slot=" + slot);
-        } else if (checkDuplicateSlot && slot == lastSlot) {
+        if (slot < 0 || slot > 8) {
+            if (checkSlot) {
+                flag(SURE, "held-slot=" + slot);
+            }
+            lastSlot = -1;
+            return;
+        }
+        long sinceReset = (player.context().time().nanoTime() - slotResetAtNanos) / 1_000_000L;
+        if (sinceReset <= 250L + 2L * Math.max(0L, player.acks().smoothedRttMillis())) {
+            return;
+        }
+        if (checkDuplicateSlot && slot == lastSlot && !isExempt()) {
             flag(SURE, "duplicate-slot=" + slot);
         }
         lastSlot = slot;
+    }
+
+    void onSlotReset() {
+        lastSlot = -1;
+        slotResetAtNanos = player.context().time().nanoTime();
+    }
+
+    void startMovement(boolean full) {
+        judgeFullMovement();
+        fullMovementPending = full && exactTick();
+    }
+
+    void onUseItem() {
+        if (fullMovementPending) {
+            clearFullMovement();
+            // The extra packet is not the client's normal position/look send baseline.
+            slowMoveBaseline = false;
+            lookResync = true;
+        }
+    }
+
+    private void judgeFullMovement() {
+        if (!player.exemptions().anyActive(MOVE_EXEMPT) && !player.vehicle().inVehicle()) {
+            if (pendingDuplicateLook != null) {
+                flag(SURE, pendingDuplicateLook);
+            } else if (pendingSlowMove != null) {
+                flag(LIKELY, pendingSlowMove);
+            }
+        }
+        clearFullMovement();
+    }
+
+    private void clearFullMovement() {
+        fullMovementPending = false;
+        pendingDuplicateLook = null;
+        pendingSlowMove = null;
     }
 
     /** A position packet (E, R, V). Called before the pipeline applies it. */
@@ -380,16 +462,22 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
         }
         if (teleportSkip > 0) {
             teleportSkip--;
-        } else if (checkSlowMove && slowMoveBaseline && player.tickEndMode() && player.movement().positionKnown()
-                && ticksSincePosition < MAX_NO_POSITION_PACKETS && !player.exemptions().anyActive(MOVE_EXEMPT)) {
+        } else if (checkSlowMove && slowMoveBaseline && exactTick() && player.movement().positionKnown()
+                && ticksSincePosition < MAX_NO_POSITION_PACKETS && !player.vehicle().inVehicle()
+                && !player.exemptions().anyActive(MOVE_EXEMPT)) {
             MovementState movement = player.movement();
             double dx = x - movement.x();
             double dy = y - movement.y();
             double dz = z - movement.z();
             double squared = dx * dx + dy * dy + dz * dz;
             if (squared <= MOVE_THRESHOLD_SQUARED) {
-                flag(LIKELY, "slow-move delta=" + String.format(Locale.ROOT, "%.6f", Math.sqrt(squared))
-                        + " ticks=" + ticksSincePosition);
+                String details = "slow-move delta=" + String.format(Locale.ROOT, "%.6f", Math.sqrt(squared))
+                        + " ticks=" + ticksSincePosition;
+                if (fullMovementPending) {
+                    pendingSlowMove = details;
+                } else {
+                    flag(LIKELY, details);
+                }
             }
         }
         // the client's reference position is only ours again after the post-teleport positions
@@ -425,13 +513,21 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
                 || isExempt() || player.exemptions().isActive(ExemptionCause.VEHICLE)
                 || (player.context().time().nanoTime() - rotationSetAtNanos) / 1_000_000L <= graceMillis();
         rotationAfterTeleport = false;
+        boolean afterUseResync = lookResync;
+        lookResync = false;
         float deltaYaw = yaw - movement.yaw();
         if (excused) {
             lastDeltaYaw = deltaYaw;
             return;
         }
-        if (checkDuplicateLook && player.tickEndMode() && yaw == movement.yaw() && pitch == movement.pitch()) {
-            flag(SURE, "duplicate-look yaw=" + yaw + " pitch=" + pitch);
+        if (checkDuplicateLook && !afterUseResync && exactTick()
+                && yaw == movement.yaw() && pitch == movement.pitch()) {
+            String details = "duplicate-look yaw=" + yaw + " pitch=" + pitch;
+            if (fullMovementPending) {
+                pendingDuplicateLook = details;
+            } else {
+                flag(SURE, details);
+            }
         }
         if (checkYawWrap && Math.abs(yaw) < 360.0F && Math.abs(deltaYaw) > 320.0F && Math.abs(lastDeltaYaw) < 30.0F) {
             flag(LIKELY, "yaw-wrap delta=" + deltaYaw + " previous=" + lastDeltaYaw);
@@ -440,6 +536,7 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     }
 
     void onTeleportConfirm() {
+        clearFullMovement();
         rotationAfterTeleport = true;
         // the confirming position and the one after it are compared against a position the
         // client does not use as its own reference
@@ -557,11 +654,21 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
         flag(SURE, "keepalive id=" + id + " was never sent");
     }
 
-    /** Rotation inside a use-item packet (J); compared at the end of the tick. */
+    /** Rotation inside a use-item packet (J); defer to tick end if it does not match the known look. */
     void onUseItemRotation(float yaw, float pitch) {
-        useRotationPending = true;
+        MovementState movement = player.movement();
+        // The player can already have reported this look and then turn before tick end.
+        useRotationPending = !movement.rotationKnown()
+                || useRotationDiffers(yaw, movement.yaw(), pitch, movement.pitch());
         useYaw = yaw;
         usePitch = pitch;
+    }
+
+    void onPackStatus(UUID packId, WrapperPlayClientResourcePackStatus.Result result) {
+        ResourcePackHistory history = player.resourcePackHistory();
+        if (history != null && history.onStatus(player.uuid(), packId, result, player.context().time().nanoTime())) {
+            flag(SURE, "signal=pack-spoof accepted and loaded an unoffered pack using the player UUID");
+        }
     }
 
     /** Player-input packet (Z). */
@@ -610,6 +717,9 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
 
     @Override
     public void onPacketSend(PacketSendEvent event) {
+        if (event.isCancelled()) {
+            return;
+        }
         PacketTypeCommon type = event.getPacketType();
         if (type == PacketType.Play.Server.PLAYER_ROTATION || type == PacketType.Play.Server.FACE_PLAYER
                 || type == PacketType.Play.Server.PLAYER_POSITION_AND_LOOK) {
@@ -617,9 +727,11 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
         } else if (type == PacketType.Play.Server.KEEP_ALIVE) {
             onKeepAliveSent(new WrapperPlayServerKeepAlive(event).getId());
         } else if (type == PacketType.Play.Server.JOIN_GAME) {
-            onJoin(new WrapperPlayServerJoinGame(event).getEntityId());
+            onJoin(new WrapperPlayServerJoinGame(event).getEntityId(), event.getServerVersion());
         } else if (type == PacketType.Play.Server.RESPAWN) {
             onRespawn();
+        } else if (type == PacketType.Play.Server.HELD_ITEM_CHANGE) {
+            onSlotReset();
         } else if (type == PacketType.Play.Server.UPDATE_HEALTH) {
             onHealth(new WrapperPlayServerUpdateHealth(event).getHealth());
         } else if (type == PacketType.Play.Server.CHANGE_GAME_STATE) {
@@ -652,9 +764,11 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
         keepAlives[keepAliveCount++] = id;
     }
 
-    void onJoin(int entityId) {
+    void onJoin(int entityId, ServerVersion protocol) {
         selfId = entityId;
         lastSlot = -1;
+        nativeSequence = nativeProtocol(protocol)
+                && player.clientVersion().isNewerThanOrEquals(ClientVersion.V_1_19);
         lastSequence = 0;
         sequenceRestart = false;
         onNewLife(true);
@@ -663,6 +777,7 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     void onRespawn() {
         // same-dimension respawns keep the client's world and its sequence counter; others restart it
         sequenceRestart = true;
+        onSlotReset();
         onNewLife(false);
     }
 
@@ -674,6 +789,8 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
         noPositionPackets = 0;
         sprintSneakTicks = 0;
         slowMoveBaseline = false;
+        lookResync = false;
+        clearFullMovement();
         useRotationPending = false;
         starvationClock = Long.MIN_VALUE;
         if (dead || join) {
@@ -751,35 +868,51 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
 
     /** Prediction sequence (H): only grows for predicted actions; dig cancels carry 0. */
     private void checkSequence(BlockInteraction interaction) {
-        if (!checkSequence || !player.clientVersion().isNewerThanOrEquals(ClientVersion.V_1_19)) {
+        if (!nativeSequence || (!checkSequence && !checkAnchorSequence) || isExempt()) {
             return;
         }
         int sequence = interaction.sequence();
         if (interaction.kind() == BlockInteraction.Kind.DIG_CANCEL) {
-            if (sequence != 0) {
+            if (checkSequence && sequence != 0) {
                 flag(SURE, "sequence dig-cancel carries " + sequence + " (expected 0)");
             }
             return;
         }
         if (sequenceRestart) {
             sequenceRestart = false;
-            if (sequence <= lastSequence) {
+            if (sequence > 0 && sequence <= lastSequence) {
                 // a new client world restarts its counter at 1
                 lastSequence = sequence;
                 return;
             }
         }
-        if (sequence <= lastSequence) {
+        if (sequence == 0 && lastSequence > 0 && checkAnchorSequence && confirmedAnchorUse(interaction)) {
+            flag(SURE, "signal=anchor-sequence sequence=0 after=" + lastSequence + " target="
+                    + interaction.blockX() + "," + interaction.blockY() + "," + interaction.blockZ());
+        } else if (checkSequence && sequence <= lastSequence) {
             flag(SURE, "sequence " + sequence + " after " + lastSequence + " (" +
                     interaction.kind().name().toLowerCase(Locale.ROOT) + ")");
         }
         lastSequence = Math.max(lastSequence, sequence);
     }
 
+    private boolean confirmedAnchorUse(BlockInteraction interaction) {
+        if (worldKey == null || interaction.kind() != BlockInteraction.Kind.PLACE
+                || interaction.hand() != InteractionHand.MAIN_HAND) {
+            return false;
+        }
+        WorldMirror world = player.component(worldKey);
+        int x = interaction.blockX(), y = interaction.blockY(), z = interaction.blockZ();
+        BlockSnapshot block = world.getBlock(x, y, z);
+        return block.known() && block.key().value().equals("minecraft:respawn_anchor")
+                && !world.pending().intersects(x, y, z, x, y, z);
+    }
+
     // ================================================================== ticks
 
     @Override
     public void onClientTick() {
+        judgeFullMovement();
         if (checkPose) {
             PoseState pose = player.pose();
             // shift while sprinting is vanilla when it means dive (swimming), descend (flight),
@@ -797,7 +930,7 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
         }
         if (useRotationPending) {
             MovementState movement = player.movement();
-            if (useRotationDiffers(useYaw, movement.yaw(), usePitch, movement.pitch())
+            if (movement.rotationKnown() && useRotationDiffers(useYaw, movement.yaw(), usePitch, movement.pitch())
                     && !isExempt() && player.abilities().gameMode() != GameMode.SPECTATOR
                     // a turning vehicle rotates the rider between the use packet and the tick's rotation
                     && !player.vehicle().inVehicle() && !player.exemptions().isActive(ExemptionCause.VEHICLE)) {
@@ -818,6 +951,15 @@ public final class BadPacketsCheck extends Check implements PacketCheck, BlockCh
     /** The join packet was seen: game mode, abilities and the own entity id are tracked. */
     private boolean joined() {
         return selfId != Integer.MIN_VALUE;
+    }
+
+    private boolean nativeProtocol(ServerVersion serverVersion) {
+        return serverVersion != null && player.clientVersion() != ClientVersion.UNKNOWN
+                && player.clientVersion().getProtocolVersion() == serverVersion.getProtocolVersion();
+    }
+
+    private boolean exactTick() {
+        return player.tickEndMode() && player.clientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
     }
 
     private long graceMillis() {

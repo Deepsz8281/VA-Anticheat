@@ -32,6 +32,7 @@ page explains how the parts fit together.
 | | `confirmations` | `2` | Violations needed inside `window` before a setback (1-8) |
 | | `window` | `4000` | ms window for `confirmations` |
 | | `block-movement` | `true` | Drop position packets while a setback waits for its confirmation |
+| `combat-rules` | `block-attacks-through-cobwebs` | `true` | Block melee through confirmed full cobweb cover and report direct attempts via `cobweb-cover` |
 | `profiling` | `enabled` | `true` | Measure check cost for `/ac profile` |
 | `logging` | `memory-per-player` | `200` | Violations kept in memory per player for `/ac logs` (restart) |
 | | `memory-max-players` | `500` | Players kept in the memory log (restart) |
@@ -70,6 +71,10 @@ checks:
 ```
 
 `options` differ per check. The bundled config lists them with their defaults and an explanation.
+
+**Cobweb cover.** `checks.cobweb-cover.enabled: false` mutes the flags without allowing covered
+hits. `combat-rules.block-attacks-through-cobwebs: false` turns off both. Flags are normal alerts and
+log entries, but use `alerts-only` by default and never trigger combat mitigation.
 
 **Shadow mode.** `options.log-only: true` keeps a check alerting and logging but disables
 setbacks and punishments. Use it for new or experimental checks and watch `/ac metrics`.

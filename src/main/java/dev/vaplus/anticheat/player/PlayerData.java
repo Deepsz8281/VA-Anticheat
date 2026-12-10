@@ -16,6 +16,7 @@ import dev.vaplus.anticheat.player.state.EffectState;
 import dev.vaplus.anticheat.player.state.ExemptionState;
 import dev.vaplus.anticheat.player.state.MovementState;
 import dev.vaplus.anticheat.player.state.PoseState;
+import dev.vaplus.anticheat.player.state.ResourcePackHistory;
 import dev.vaplus.anticheat.player.state.VehicleState;
 import dev.vaplus.anticheat.simulation.SimulationResult;
 import dev.vaplus.anticheat.world.BlockInteraction;
@@ -77,6 +78,7 @@ public final class PlayerData {
     private final java.util.Set<String> clientChannels =
             java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<>());
     private boolean tickEndMode;
+    private ResourcePackHistory resourcePackHistory;
     private long lastSetbackNanos;
     private boolean setbackIssued;
 
@@ -119,6 +121,15 @@ public final class PlayerData {
 
     public ClientVersion clientVersion() {
         return clientVersion;
+    }
+
+    /** Null if the outbound observer did not see this connection enter configuration. */
+    public ResourcePackHistory resourcePackHistory() {
+        return resourcePackHistory;
+    }
+
+    public void resourcePackHistory(ResourcePackHistory history) {
+        resourcePackHistory = history;
     }
 
     public PacketTransport transport() {

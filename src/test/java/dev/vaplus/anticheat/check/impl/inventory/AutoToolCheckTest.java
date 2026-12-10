@@ -2,9 +2,12 @@ package dev.vaplus.anticheat.check.impl.inventory;
 
 import dev.vaplus.anticheat.check.impl.packet.PacketChecksModule;
 import dev.vaplus.anticheat.player.PlayerData;
+import dev.vaplus.anticheat.testutil.RecordingDebugSink;
 import dev.vaplus.anticheat.testutil.TestContexts;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13,7 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AutoToolCheckTest {
 
     private static final class Fixture {
-        final TestContexts.Harness harness = TestContexts.builder().module(new PacketChecksModule()).build();
+        final RecordingDebugSink debug = new RecordingDebugSink("autotool");
+        final TestContexts.Harness harness = TestContexts.builder().module(new PacketChecksModule()).debug(debug).build();
         final PlayerData player = harness.newPlayer();
         final AutoToolCheck check;
 
@@ -30,9 +34,11 @@ class AutoToolCheckTest {
     }
 
     @Test
-    @DisplayName("switch, attack and switch back in one tick flags (swap-back)")
+    @DisplayName("a verified switch, attack and return to the original slot flags after a repeat")
     void swapBack() {
         Fixture f = new Fixture();
+        f.check.onSlot(0);
+        f.ticks(1);
         for (int i = 0; i < 3; i++) {
             f.check.onSlot(3);
             f.check.onAction("attack");
@@ -44,7 +50,7 @@ class AutoToolCheckTest {
     }
 
     @Test
-    @DisplayName("a switch in the tick of every dig start, many times in a row, flags (same-tick)")
+    @DisplayName("a real player's repeated slot change and dig in one tick is debug only")
     void sameTick() {
         Fixture f = new Fixture();
         for (int i = 0; i < AutoToolCheck.DEFAULT_SAME_TICK_SAMPLES * 3; i++) {
@@ -52,8 +58,45 @@ class AutoToolCheckTest {
             f.check.onAction("dig");
             f.ticks(20);
         }
-        assertTrue(f.check.violationCount() >= 1);
-        assertTrue(f.harness.alerts.alerts().stream().anyMatch(a -> a.check() == f.check && a.details().startsWith("same-tick")));
+        assertEquals(0, f.check.violationCount());
+        assertEquals(0.0, f.check.buffer());
+        assertTrue(f.debug.saw("same-tick (diagnostic only)"));
+    }
+
+    @Test
+    void aSlotAfterTheAttackIsNotASwapBack() {
+        Fixture f = new Fixture();
+        for (int i = 0; i < 15; i++) {
+            f.check.onAction("attack");
+            f.check.onSlot(i % 9);
+            f.ticks(1);
+        }
+        assertEquals(0.0, f.check.buffer());
+        assertEquals(0, f.check.violationCount());
+    }
+
+    @Test
+    void aServerSlotOverrideBreaksThePatternAndClearsItsEvidence() {
+        Fixture f = new Fixture();
+        f.check.onSlot(0);
+        f.ticks(1);
+        f.check.onSlot(2);
+        f.check.onAction("dig");
+        f.check.onSlot(0);
+        assertEquals(1.0, f.check.buffer());
+        f.ticks(1);
+        f.check.onSlot(3);
+        f.check.onAction("attack");
+        f.check.onServerSlotChange();
+        f.check.onSlot(0);
+        assertEquals(0.0, f.check.buffer());
+        f.harness.time.advance(1, TimeUnit.SECONDS);
+        f.ticks(1);
+        // The slot before the new switch wasn't reported after the override.
+        f.check.onSlot(3);
+        f.check.onAction("attack");
+        f.check.onSlot(0);
+        assertEquals(0.0, f.check.buffer());
     }
 
     @Test

@@ -2,6 +2,7 @@ package dev.vaplus.anticheat.testutil;
 
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import dev.vaplus.anticheat.AnticheatContext;
+import dev.vaplus.anticheat.alert.DebugSink;
 import dev.vaplus.anticheat.check.CheckDescriptor;
 import dev.vaplus.anticheat.check.CheckErrorReporter;
 import dev.vaplus.anticheat.check.CheckFactory;
@@ -112,6 +113,7 @@ public final class TestContexts {
         // dedicated confirmation tests and by config.yml.
         private GlobalSettings settings = globals().build();
         private MovementSimulator simulator = InactiveSimulator.INSTANCE;
+        private DebugSink debug = DebugSink.NONE;
         private int logPerPlayer = 200;
         private int logMaxPlayers = 500;
 
@@ -138,6 +140,11 @@ public final class TestContexts {
 
         public Builder simulator(MovementSimulator simulator) {
             this.simulator = simulator;
+            return this;
+        }
+
+        public Builder debug(DebugSink debug) {
+            this.debug = debug;
             return this;
         }
 
@@ -183,6 +190,7 @@ public final class TestContexts {
                     .errors(errors)
                     .violations(processor)
                     .punishments(punishments)
+                    .debug(debug)
                     .simulator(simulator)
                     .setup(setup)
                     .settings(settings)

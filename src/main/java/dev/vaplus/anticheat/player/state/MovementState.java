@@ -21,6 +21,7 @@ public final class MovementState {
     private boolean lastOnGround;
     private boolean horizontalCollision;
     private boolean positionKnown;
+    private boolean previousPositionKnown;
     private boolean rotationKnown;
     private int ticksSincePosition;
     private long positionPackets;
@@ -36,6 +37,7 @@ public final class MovementState {
     private String worldName;
 
     public void applyPosition(double x, double y, double z) {
+        previousPositionKnown = positionKnown;
         this.lastX = this.x;
         this.lastY = this.y;
         this.lastZ = this.z;
@@ -71,6 +73,7 @@ public final class MovementState {
     /** Forget the position (respawn / world change); the next position is treated as the first. */
     public void invalidatePosition() {
         positionKnown = false;
+        previousPositionKnown = false;
         rotationKnown = false;
         safeKnown = false;
         setbackRequested = false;
@@ -157,6 +160,11 @@ public final class MovementState {
 
     public boolean positionKnown() {
         return positionKnown;
+    }
+
+    /** False until both endpoints of the position history are known in the current world. */
+    public boolean previousPositionKnown() {
+        return previousPositionKnown;
     }
 
     /** False until the first rotation after join/respawn, whose delta is meaningless. */
