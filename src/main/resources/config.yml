@@ -554,6 +554,13 @@ checks:
     options:
       # This check only runs in shadow mode; setting this to false turns off scoring.
       log-only: true
+  killaura-rotation:
+    # Local research data only (no flags). Set one consenting test account before enabling.
+    enabled: false
+    profile: alerts-only
+    options:
+      log-only: true
+      capture-player: ""
   autoclicker:
     enabled: true
     buffer:

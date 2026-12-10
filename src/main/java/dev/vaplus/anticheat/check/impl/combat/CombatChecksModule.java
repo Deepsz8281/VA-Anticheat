@@ -3,6 +3,7 @@ package dev.vaplus.anticheat.check.impl.combat;
 import dev.vaplus.anticheat.check.CheckDescriptor;
 import dev.vaplus.anticheat.check.impl.world.NearbyPlayers;
 import dev.vaplus.anticheat.check.impl.world.VisibilityChecksModule;
+import dev.vaplus.anticheat.diagnostics.RotationTrace;
 import dev.vaplus.anticheat.module.AnticheatModule;
 import dev.vaplus.anticheat.module.ComponentKey;
 import dev.vaplus.anticheat.module.ModuleContext;
@@ -10,6 +11,7 @@ import dev.vaplus.anticheat.simulation.SimulationModule;
 import dev.vaplus.anticheat.world.mirror.WorldMirror;
 
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * Combat checks: {@link ReachCheck}, {@link ThroughWallCheck}, {@link KillauraCheck},
@@ -25,10 +27,17 @@ public final class CombatChecksModule implements AnticheatModule {
 
     private final SimulationModule simulation;
     private final VisibilityChecksModule visibility;
+    private final Consumer<RotationTrace> rotationCapture;
 
     public CombatChecksModule(SimulationModule simulation, VisibilityChecksModule visibility) {
+        this(simulation, visibility, trace -> { });
+    }
+
+    public CombatChecksModule(SimulationModule simulation, VisibilityChecksModule visibility,
+                              Consumer<RotationTrace> rotationCapture) {
         this.simulation = Objects.requireNonNull(simulation, "simulation");
         this.visibility = Objects.requireNonNull(visibility, "visibility");
+        this.rotationCapture = Objects.requireNonNull(rotationCapture, "rotationCapture");
     }
 
     @Override
@@ -61,6 +70,8 @@ public final class CombatChecksModule implements AnticheatModule {
         context.registerCheck(CrystalAuraCheck.DESCRIPTOR, CrystalAuraCheck::new);
         context.registerCheck(KillauraModelCheck.DESCRIPTOR, player -> new KillauraModelCheck(player, tracked));
         context.registerCheck(CobwebCoverCheck.DESCRIPTOR, CobwebCoverCheck::new);
+        context.registerCheck(KillauraRotationCheck.DESCRIPTOR,
+                player -> new KillauraRotationCheck(player, tracked, rotationCapture));
     }
 
     /** Descriptors in registration order (tests, diagnostics). */
@@ -70,6 +81,7 @@ public final class CombatChecksModule implements AnticheatModule {
                 CriticalsCheck.DESCRIPTOR, MaceCheck.DESCRIPTOR, AimCheck.DESCRIPTOR,
                 SilentRotationCheck.DESCRIPTOR, InteractCheck.DESCRIPTOR, BaritoneCheck.DESCRIPTOR,
                 KeepSprintCheck.DESCRIPTOR, AutoPotCheck.DESCRIPTOR, CrystalAuraCheck.DESCRIPTOR,
-                InteractReachCheck.DESCRIPTOR, KillauraModelCheck.DESCRIPTOR, CobwebCoverCheck.DESCRIPTOR};
+                InteractReachCheck.DESCRIPTOR, KillauraModelCheck.DESCRIPTOR, CobwebCoverCheck.DESCRIPTOR,
+                KillauraRotationCheck.DESCRIPTOR};
     }
 }

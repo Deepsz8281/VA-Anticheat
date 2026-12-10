@@ -4,6 +4,9 @@
 checks. The Java plugin loads a bundled similarity model fitted only to confirmed KillAura attacks.
 It does not need Python, a client mod, or the training recordings at runtime.
 
+The separate [rotation study](KILLAURA-ROTATIONS.md) can collect fresh look sequences without
+changing this model or producing violations.
+
 ## Try it on a test server
 
 The check is disabled by default. Add or update this section in `plugins/VAPlus/config.yml`:

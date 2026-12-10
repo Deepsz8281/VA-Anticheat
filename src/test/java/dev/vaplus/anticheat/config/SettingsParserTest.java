@@ -5,6 +5,7 @@ import dev.vaplus.anticheat.check.CheckDescriptor;
 import dev.vaplus.anticheat.check.CheckSettings;
 import dev.vaplus.anticheat.check.impl.combat.CobwebCoverCheck;
 import dev.vaplus.anticheat.check.impl.combat.KillauraModelCheck;
+import dev.vaplus.anticheat.check.impl.combat.KillauraRotationCheck;
 import dev.vaplus.anticheat.testutil.Configs;
 import dev.vaplus.anticheat.violation.ActionThreshold;
 import dev.vaplus.anticheat.violation.ViolationAction;
@@ -84,6 +85,7 @@ class SettingsParserTest {
                 CobwebCoverCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.combat.KillauraCheck.DESCRIPTOR,
                 KillauraModelCheck.DESCRIPTOR,
+                KillauraRotationCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.combat.AutoclickerCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.combat.TriggerbotCheck.DESCRIPTOR,
                 dev.vaplus.anticheat.check.impl.combat.HitboxCheck.DESCRIPTOR,
@@ -99,6 +101,11 @@ class SettingsParserTest {
         assertFalse(learned.enabled());
         assertTrue(learned.options().getBoolean("log-only", false));
         assertTrue(learned.actions().isEmpty());
+        CheckSettings rotation = snapshot.resolve(KillauraRotationCheck.DESCRIPTOR);
+        assertFalse(rotation.enabled());
+        assertTrue(rotation.options().getBoolean("log-only", false));
+        assertEquals("", rotation.options().getString("capture-player", "missing"));
+        assertTrue(rotation.actions().isEmpty());
         assertEquals(List.of(), snapshot.warnings());
     }
 

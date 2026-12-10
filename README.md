@@ -8,7 +8,7 @@ Built on [PacketEvents](https://github.com/retrooper/packetevents).
 ## Features
 
 - **Movement simulation** that replays vanilla physics per tick and flags what no legal input explains
-- **72 checks** in five categories, with per-check settings
+- **73 checks** in five categories, with per-check settings
 - **Anti health indicator**: hides health, absorption, armor values, equipment details and game modes of other
   entities from cheat clients
 - **Anti ESP / anti freecam**: players behind walls and buried containers stay hidden from the client
@@ -23,7 +23,7 @@ Built on [PacketEvents](https://github.com/retrooper/packetevents).
 | Category | Checks |
 |---|---|
 | Movement | Speed, Fly, Prediction, NoFall, Step, HighJump, FastLadder, Spider, Jesus, Phase, NoSlow, Sprint, Velocity, Elytra, Vehicle, NoWeb, EntitySpeed, SafeWalk, AntiHunger |
-| Combat | Reach, Hitbox, Killaura, KillAura Model, Aim, SilentRotation, Triggerbot, Autoclicker, Criticals, Mace, ThroughWall, ESP, Interact, Baritone, Backtrack, KeepSprint, AutoPot, CrystalAura, InteractReach |
+| Combat | Reach, Hitbox, Killaura, KillAura Model, KillAura Rotation Capture, Aim, SilentRotation, Triggerbot, Autoclicker, Criticals, Mace, ThroughWall, ESP, Interact, Baritone, Backtrack, KeepSprint, AutoPot, CrystalAura, InteractReach |
 | Packet | BadPackets, Timer, Blink, Post, Crasher, MultiActions, PacketOrder, Chat, ClientBrand, ClientMods, PingSpoof, AntiAFK, NoRotate |
 | World | Scaffold, Nuker, BlockReach, Breaking, FastBreak, FastPlace, FastUse, GhostHand, Freecam, FreecamPattern, FreecamBait, Xray, AutoFish, Tower |
 | Inventory | InventoryMove, ChestStealer, AutoArmor, AutoTotem, AutoTool, InventoryManager |
@@ -37,6 +37,7 @@ SafeWalk, AntiHunger, Backtrack, KeepSprint, AutoPot, CrystalAura, InteractReach
 AntiAFK, NoRotate, AutoFish, Tower, AutoTotem, AutoTool, InventoryManager.
 
 The experimental [KillAura model](docs/KILLAURA-MODEL.md) is opt-in and only runs in shadow mode.
+The separate [rotation capture](docs/KILLAURA-ROTATIONS.md) only records local test data; it never flags.
 
 ClientMods kicks only when a blocked plugin channel is registered. A match on the client brand
 alone is flagged without a kick, because brand patterns match anywhere in the brand; set

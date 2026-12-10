@@ -12,6 +12,7 @@ import dev.vaplus.anticheat.config.ConfigSnapshot;
 import dev.vaplus.anticheat.config.GlobalSettings;
 import dev.vaplus.anticheat.config.MessageCatalog;
 import dev.vaplus.anticheat.config.MessageService;
+import dev.vaplus.anticheat.diagnostics.RotationTraceLog;
 import dev.vaplus.anticheat.latency.ServerTickMarkers;
 import dev.vaplus.anticheat.module.AnticheatModule;
 import dev.vaplus.anticheat.module.ModuleContext;
@@ -63,6 +64,7 @@ public final class VAPlusPlugin extends JavaPlugin {
     private CheckRegistry checks;
     private CheckProfiler profiler;
     private ViolationLog violationLog;
+    private RotationTraceLog rotationCapture;
     private AnticheatContext context;
     private PlayerDataRegistry players;
     private PacketPipeline pipeline;
@@ -78,7 +80,8 @@ public final class VAPlusPlugin extends JavaPlugin {
     private final java.util.Set<Integer> slowChecks = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** Modules in registration order. Each phase appends exactly one module here. */
-    private static List<AnticheatModule> modules(boolean sneakFromInputPacket, HealthIndicatorModule healthIndicator) {
+    private static List<AnticheatModule> modules(boolean sneakFromInputPacket, HealthIndicatorModule healthIndicator,
+                                                 RotationTraceLog rotationCapture) {
         // Order matters: SimulationModule looks up components registered by the two modules before it,
         // and VisibilityChecksModule resolves the world mirror SimulationModule registers.
         // HealthIndicatorModule rewrites outgoing entity data and must stay last, so every tracker
@@ -87,7 +90,7 @@ public final class VAPlusPlugin extends JavaPlugin {
         VisibilityChecksModule visibility = new VisibilityChecksModule(simulation);
         return List.of(new CoreTrackingModule(sneakFromInputPacket), new MotionTrackingModule(), simulation,
                 new MovementChecksModule(simulation), visibility,
-                new dev.vaplus.anticheat.check.impl.combat.CombatChecksModule(simulation, visibility),
+                new dev.vaplus.anticheat.check.impl.combat.CombatChecksModule(simulation, visibility, rotationCapture),
                 new dev.vaplus.anticheat.check.impl.packet.PacketChecksModule(simulation),
                 new dev.vaplus.anticheat.check.impl.inventory.InventoryChecksModule(),
                 // Withholds entity/block packets: after every tracker that reads them.
@@ -130,9 +133,10 @@ public final class VAPlusPlugin extends JavaPlugin {
         ServerVersion serverVersion = PacketEvents.getAPI().getServerManager().getVersion();
         boolean sneakFromInputPacket = serverVersion.isNewerThanOrEquals(ServerVersion.V_1_21_6);
         healthIndicator = new HealthIndicatorModule(HealthIndicatorSpoofer.Indexes.forServer(serverVersion));
+        rotationCapture = new RotationTraceLog(getDataFolder().toPath().resolve("rotation-captures"), getLogger());
         checks = new CheckRegistry();
         ModuleContext moduleContext = new ModuleContext(checks);
-        for (AnticheatModule module : modules(sneakFromInputPacket, healthIndicator)) {
+        for (AnticheatModule module : modules(sneakFromInputPacket, healthIndicator, rotationCapture)) {
             moduleContext.install(module);
         }
         ModuleSetup setup = moduleContext.complete();
@@ -245,6 +249,9 @@ public final class VAPlusPlugin extends JavaPlugin {
         }
         // Flush the optional -Dvaplus.record file (plan item 7).
         dev.vaplus.anticheat.diagnostics.ReplayRecorder.closeActive();
+        if (rotationCapture != null) {
+            rotationCapture.close();
+        }
         if (connections != null) {
             connections.shutdown();
         }
